@@ -1068,12 +1068,13 @@ export function stepSurferPhysics(
         state.vz += waveDirZ * smoothCarry;
       }
 
-      // Live arrow-key mid-air board movement — matches the natural rate & rail inertia of turning in the water!
-      //  - Medium speed + ←/→ = clean Air to Re-Entry (~90°-140° pivot back down the face!)
+      // Live arrow-key mid-air board movement (~1.65x water carving rate for crisp, controllable aerials):
+      //  - Medium speed + ←/→ = snappy Air to Re-Entry (~130°-170°)
       //  - High speed + long hangtime + ←/→ = 180° Air Reverse or full 360° Air Reverse!
       //  - ↑ / ↓ pitches nose down/up & subtly adjusts hang line.
       const airSpeedSpinBoost = clamp((state.speedMs - 4.0) / 5.5, 0, 1) * 0.75;
-      const naturalAirTurnRate = (1.35 + clamp(spec.turnAgility, 0.6, 1.45) * 0.85) + airSpeedSpinBoost;
+      const naturalAirTurnRate =
+        (1.35 + clamp(spec.turnAgility, 0.6, 1.45) * 0.85 + airSpeedSpinBoost) * 1.65;
       state.airSpinRad -= state.railLean * naturalAirTurnRate * clampedDt;
       state.airSpinTotalRad = Math.max(state.airSpinTotalRad, Math.abs(state.airSpinRad));
       if (steer !== 0) {
