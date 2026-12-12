@@ -2,13 +2,10 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
   BufferGeometry,
-  Color,
   Float32BufferAttribute,
   Group,
   InstancedMesh,
   Matrix4,
-  Mesh,
-  MeshBasicMaterial,
   Quaternion,
   Vector3,
 } from "three/webgpu";
@@ -162,8 +159,6 @@ export function SurferAndBoard({
   const rightThighRef = useRef<Group>(null);
   const rightShinRef = useRef<Group>(null);
 
-  const guideGroupRef = useRef<Group>(null);
-  const guideArrowRef = useRef<Mesh>(null);
   const sprayRef = useRef<InstancedMesh>(null);
 
   // Smooth continuous paddle-stroke cycle values for left & right arms
@@ -194,7 +189,6 @@ export function SurferAndBoard({
   const dummyPos = useMemo(() => new Vector3(), []);
   const dummyQuat = useMemo(() => new Quaternion(), []);
   const dummyScale = useMemo(() => new Vector3(), []);
-  const guideColor = useMemo(() => new Color("#38bdf8"), []);
 
   useFrame(({ clock }, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -396,25 +390,6 @@ export function SurferAndBoard({
       rightUpperArmRef.current.rotation.x = lerp(proneShoulderX, standShoulderX, smoothSb);
       rightUpperArmRef.current.rotation.z = lerp(proneShoulderZ, standShoulderZ, smoothSb);
       rightForearmRef.current.rotation.x = lerp(proneElbowX, standElbowX, smoothSb);
-    }
-
-    // Takeoff Angle Direction Guide Chevron (visible while waiting / paddling / popup_ready)
-    if (guideGroupRef.current && guideArrowRef.current) {
-      const showGuide = s.phase === "waiting" || s.phase === "paddling" || s.phase === "popup_ready";
-      guideGroupRef.current.visible = showGuide;
-      if (showGuide) {
-        guideGroupRef.current.position.set(s.x, s.y + 0.14, s.z);
-        guideGroupRef.current.rotation.y = -s.headingRad;
-        const mat = guideArrowRef.current.material as MeshBasicMaterial;
-        if (s.phase === "popup_ready") {
-          guideColor.set("#22c55e");
-        } else if (s.isBursting) {
-          guideColor.set("#f59e0b");
-        } else {
-          guideColor.set("#38bdf8");
-        }
-        mat.color.copy(guideColor);
-      }
     }
 
     // Emit & step water spray particles
@@ -659,22 +634,6 @@ export function SurferAndBoard({
             </group>
           </group>
         </group>
-      </group>
-
-      {/* Takeoff Angle Water Guide Chevron (stays level at water surface around surfer) */}
-      <group ref={guideGroupRef}>
-        <mesh
-          ref={guideArrowRef}
-          position={[0, 0.05, -(boardLengthM * 0.72 + 1.05)]}
-          rotation={[-Math.PI / 2, 0, 0]}
-        >
-          <coneGeometry args={[0.42, 1.15, 3]} />
-          <meshBasicMaterial color="#38bdf8" transparent opacity={0.82} />
-        </mesh>
-        <mesh position={[0, 0.03, -(boardLengthM * 0.55 + 0.35)]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[0.14, 0.9]} />
-          <meshBasicMaterial color="#e0f2fe" transparent opacity={0.65} />
-        </mesh>
       </group>
 
       {/* Dynamic Water Spray & Foam Particles */}

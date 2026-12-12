@@ -1422,6 +1422,44 @@ export function stepSurferPhysics(
   state.pitchRad += (floatPose.targetPitch - state.pitchRad) * Math.min(1, clampedDt * 8);
   state.rollRad += (targetRoll - state.rollRad) * Math.min(1, clampedDt * 8);
 
+  // ── Barrel Lip Crash While Waiting / Paddling! ────────────────────────
+  // If the falling barrel lip curtain lands on you while waiting or paddling (any heading!),
+  // it immediately crashes and knocks you off the board!
+  if (swell.barrelMode !== false && wave.barrelLipHitZone) {
+    state.lipHitExposureSec += clampedDt;
+    if (state.lipHitExposureSec >= 0.08) {
+      // In Comp Mode, only count as a scored wipeout wave if you were actively attempting a takeoff
+      if (state.catchProgress > 0.2 || state.phase === "popup_ready") {
+        state.lastCompletedWave = evaluateWaveScore({
+          rideDistanceM: 0,
+          rideTimeSec: 0,
+          maxSpeedMs: state.speedMs,
+          bottomTurns: 0,
+          topSnaps: 0,
+          powerCombos: 0,
+          cutbacks: 0,
+          floaters: 0,
+          pumps: 0,
+          barrelTimeSec: 0,
+          endReason: "wipeout",
+        });
+        state.lastCompletedWaveId += 1;
+      }
+      state.phase = "wipeout";
+      state.recoveryTimer = 2.0;
+      state.lipHitExposureSec = 0;
+      state.catchProgress = 0;
+      state.isBursting = false;
+      state.banner = "💥 CRUSHED BY THE BARREL LIP!";
+      state.feedbackNote =
+        "Caught in the falling barrel impact zone while paddling! Paddle out around the peak or burst early to get in ahead of the lip.";
+      state.sprayIntensity = 1.0;
+      return state;
+    }
+  } else {
+    state.lipHitExposureSec = Math.max(0, state.lipHitExposureSec - clampedDt * 4.0);
+  }
+
   // ── Wave Capture / Pop-Up Readiness Evaluation (Scaled by CatchDifficulty) ──
   const effectiveSpeedTowardWave = Math.max(0, state.vx * waveDirX + state.vz * waveDirZ);
   const sDistNow = wave.signedDistFromCrest;
@@ -1465,36 +1503,6 @@ export function stepSurferPhysics(
           ? 0.55 + clamp(ratio, 0.65, 1.6) * 1.75
           : 0.35 + clamp(ratio - 0.5, 0.2, 1.2) * 1.95;
     state.catchProgress = clamp(state.catchProgress + fillSpeed * clampedDt, 0, 1);
-
-    // Barrel lip impact wipeout if sitting stationary right under a heavy falling lip guillotine!
-    if (
-      swell.barrelMode !== false &&
-      wave.curl >= 0.58 &&
-      wave.barrelLipHitZone &&
-      state.speedMs < wave.phaseSpeed * 0.45
-    ) {
-      state.lastCompletedWave = evaluateWaveScore({
-        rideDistanceM: 0,
-        rideTimeSec: 0,
-        maxSpeedMs: state.speedMs,
-        bottomTurns: 0,
-        topSnaps: 0,
-        powerCombos: 0,
-        cutbacks: 0,
-        floaters: 0,
-        pumps: 0,
-        barrelTimeSec: 0,
-        endReason: "wipeout",
-      });
-      state.lastCompletedWaveId += 1;
-      state.phase = "wipeout";
-      state.recoveryTimer = 2.0;
-      state.banner = "PITCHED BY THE BARREL LIP!";
-      state.feedbackNote =
-        "Caught inside the falling barrel impact zone! Paddle earlier or burst with Spacebar to get in ahead of the lip.";
-      state.sprayIntensity = 1.0;
-      return state;
-    }
 
     if (state.catchProgress >= popupThreshold) {
       state.phase = "popup_ready";
