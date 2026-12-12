@@ -828,7 +828,13 @@ export function HudOverlay({
               <kbd>↑</kbd> Cruise Paddle / Trim
             </span>
             <span>
-              <kbd>Hold SPACE</kbd> Burst / Barrel Stall
+              <kbd>Hold SPACE</kbd> Burst Paddle
+            </span>
+            <span>
+              <kbd>S</kbd> / <kbd>↓</kbd> Barrel Stall
+            </span>
+            <span>
+              <kbd>A</kbd> Lip Air
             </span>
             <span>
               <kbd>SPACE</kbd> / <kbd>↑</kbd> Pop Up

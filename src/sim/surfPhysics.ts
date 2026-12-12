@@ -330,6 +330,7 @@ export function createInitialSurferState(bathy: BathymetryConfig): SurferSimStat
     ridePowerCombos: 0,
     rideCutbacks: 0,
     rideFloaters: 0,
+    rideAirs: 0,
     ridePumps: 0,
     rideBarrelSec: 0,
     rideBarrelTakeoff: false,
@@ -343,6 +344,17 @@ export function createInitialSurferState(bathy: BathymetryConfig): SurferSimStat
     duckDiveDepth: 0,
     duckDiveCooldown: 0,
     lastDuckDiveTriggerCount: 0,
+    airHeightM: 0,
+    airVy: 0,
+    airSpinRad: 0,
+    airSpinTotalRad: 0,
+    airElapsedSec: 0,
+    airDurationSec: 0,
+    airPeakHeightM: 0,
+    airIsCombo: false,
+    airIsSpin360: false,
+    airCooldown: 0,
+    lastAirTriggerCount: 0,
     lastCompletedWaveId: 0,
     lastCompletedWave: null,
   };
@@ -469,6 +481,9 @@ export function stepSurferPhysics(
   const newDuckDiveTrigger = input.duckDiveTriggerCount > state.lastDuckDiveTriggerCount;
   state.lastDuckDiveTriggerCount = input.duckDiveTriggerCount;
   state.duckDiveCooldown = Math.max(0, state.duckDiveCooldown - clampedDt);
+  const newAirTrigger = input.airTriggerCount > state.lastAirTriggerCount;
+  state.lastAirTriggerCount = input.airTriggerCount;
+  state.airCooldown = Math.max(0, state.airCooldown - clampedDt);
 
   // Sample exact periodic swell-train wave surface under surfer
   const hero = getHeroWaveState(time, swell, state.x, state.z);
@@ -519,6 +534,9 @@ export function stepSurferPhysics(
     state.stallBlend = 0;
     state.duckDiveTimer = 0;
     state.duckDiveDepth = 0;
+    state.airHeightM = 0;
+    state.airVy = 0;
+    state.airSpinRad = 0;
     state.stamina = Math.min(100, state.stamina + clampedDt * 22);
     state.isBursting = false;
     state.sprayIntensity = state.phase === "wipeout" ? Math.max(0, state.recoveryTimer * 0.4) : 0;
@@ -640,8 +658,8 @@ export function stepSurferPhysics(
       // Uncompress gracefully out of the bottom turn as you project up the wave wall
       state.bottomTurnDepth = Math.max(0, state.bottomTurnDepth - clampedDt * 3.6);
       if (state.bottomTurnDepth < 0.2) state.inBottomTurnCounted = false;
-      // Stored bottom-turn power stays active for ~1.2s as you climb up to crack your Top Turn Snap!
-      state.bottomTurnPower = Math.max(0, state.bottomTurnPower - clampedDt * 0.65);
+      // Stored bottom-turn power stays loaded cleanly for ~1.4s as you project up to crack a Top Snap or Lip Air!
+      state.bottomTurnPower = Math.max(0, state.bottomTurnPower - clampedDt * 0.52);
     }
 
     // ── Carving Cutback Detection (Sweeping Rail Reversal Back to the Pocket!) ──
@@ -759,7 +777,8 @@ export function stepSurferPhysics(
     const fSideX = -fFwdZ;
     const fSideZ = fFwdX;
 
-    // 1) Gravity down the wave face projected onto the surfboard's rail heading
+    // 1) Gravity down the wave face projected onto the surfboard's rail heading (water physics skipped mid-air!)
+    const isCurrentlyAirborne = state.airHeightM > 0.01 || state.airVy > 0;
     const slopeAccelX = wave.nx * G * 1.25;
     const slopeAccelZ = wave.nz * G * 1.25;
     const rawSlopePush = slopeAccelX * fFwdX + slopeAccelZ * fFwdZ;
@@ -773,9 +792,9 @@ export function stepSurferPhysics(
     const turnScrub = Math.exp(-(0.18 + Math.abs(state.railLean) * (snappingDown ? 0.45 : 0.28)) * clampedDt);
     const railSpeed = Math.max(forwardSpeed, currentSpeed * turnScrub);
 
-    // 2.5) BARREL STALL: Hold SPACE (or ↓) while riding to sink the tail & drag your hand in the wall,
+    // 2.5) BARREL STALL: Hold S (or ↓) while riding to sink the tail & drag your hand in the wall,
     //      smoothly scrubbing down-the-line speed so the peeling barrel catches up and covers you!
-    const isStalling = input.spaceDown || input.down;
+    const isStalling = !isCurrentlyAirborne && input.down;
     state.stallBlend += ((isStalling ? 1 : 0) - state.stallBlend) * Math.min(1, clampedDt * 8.5);
 
     const flowFactor = clamp(railSpeed / 3.8, 0.2, 1.35);
@@ -887,8 +906,10 @@ export function stepSurferPhysics(
       nextVz += waveDirZ * gentleNudge;
     }
 
-    state.vx = nextVx;
-    state.vz = nextVz;
+    if (!isCurrentlyAirborne) {
+      state.vx = nextVx;
+      state.vz = nextVz;
+    }
 
     state.x += state.vx * clampedDt;
     state.z += state.vz * clampedDt;
@@ -947,20 +968,121 @@ export function stepSurferPhysics(
       state.rollRad,
       state.pitchRad,
     );
-    state.y = ridePose.y;
+    // ── LIP AIR LAUNCH (Press A at the lip — requires a deep Bottom Turn & scales with speed!) ──
+    const isAirborne = state.airHeightM > 0.01 || state.airVy > 0;
+    const roofClearForAir =
+      wave.barrelLipHeightM === null || wave.barrelLipHeightM - wave.height > 1.25;
+    const inAirLipZone =
+      !isAirborne &&
+      state.airCooldown <= 0 &&
+      sDist >= -0.7 &&
+      sDist <= 3.1 &&
+      wave.height >= 0.65 &&
+      roofClearForAir;
+    const hasDeepBottomTurn = state.bottomTurnPower >= 0.38;
+    const canLaunchAir = inAirLipZone && hasDeepBottomTurn && state.speedMs >= 3.8;
+
+    if (newAirTrigger && inAirLipZone && !canLaunchAir) {
+      state.maneuverBanner = !hasDeepBottomTurn
+        ? "CARVE A DEEP BOTTOM TURN FIRST TO BOOST AN AIR!"
+        : "NEED MORE SPEED UP THE WALL TO BOOST AN AIR!";
+      state.maneuverTimer = 1.25;
+    }
+
+    if (newAirTrigger && canLaunchAir) {
+      // Air height & hangtime driven directly by approach speed up the face (plus slight board agility factor)!
+      const boardAirPop = 0.88 + clamp(spec.turnAgility, 0.6, 1.45) * 0.14;
+      const launchVy = clamp((state.speedMs - 1.2) * 0.92, 3.4, 8.2) * boardAirPop;
+      const airGravity = G * 0.9;
+      state.airVy = launchVy;
+      state.airHeightM = 0.08;
+      state.airElapsedSec = 0;
+      state.airDurationSec = Math.max(0.6, (2 * launchVy) / airGravity);
+      state.airPeakHeightM = 0.08;
+      state.airIsCombo = state.bottomTurnPower >= 0.65;
+      state.airIsSpin360 = state.speedMs >= 6.2 || (steer !== 0 && state.speedMs >= 5.2);
+      const spinDir = steer !== 0 ? -steer : state.headingRad >= 0 ? -1 : 1;
+      state.airSpinTotalRad = state.airIsSpin360 ? spinDir * Math.PI * 2 : spinDir * 0.85;
+      state.airSpinRad = 0;
+      state.bottomTurnPower = 0;
+      state.stamina = Math.max(0, state.stamina - 8);
+      state.sprayIntensity = 1.0;
+
+      // Project cleanly out over the open face (lip kicks you forward at >= 1.15x wave speed
+      // so you soar out over the transition and stomp the landing back on the steep face!)
+      const airSwellRad = (swell.angleDeg * Math.PI) / 180;
+      const airWDirX = Math.sin(airSwellRad);
+      const airWDirZ = -Math.cos(airSwellRad);
+      const curAirCross = state.vx * airWDirX + state.vz * airWDirZ;
+      const targetAirCross = Math.max(curAirCross + 1.4, wave.phaseSpeed * 1.18);
+      const addCross = targetAirCross - curAirCross;
+      state.vx += airWDirX * addCross;
+      state.vz += airWDirZ * addCross;
+      // Align landing heading smoothly down the face so you ride away cleanly on stomp!
+      state.headingRad = clamp(state.headingRad * 0.65, -1.2, 1.2);
+      state.maneuverBanner = state.airIsSpin360
+        ? `🚀 ${state.speedMs.toFixed(1)} m/s BOOST → 360° AIR REVERSE!`
+        : `🚀 ${state.speedMs.toFixed(1)} m/s LIP AIR!`;
+      state.maneuverTimer = 1.35;
+    }
+
+    // Step mid-air vertical trajectory & 360° / grab rotation
+    let airborneNow = state.airHeightM > 0 || state.airVy > 0;
+    if (airborneNow) {
+      const airGravity = G * 0.9;
+      state.airElapsedSec += clampedDt;
+      state.airVy -= airGravity * clampedDt;
+      state.airHeightM += state.airVy * clampedDt;
+      state.airPeakHeightM = Math.max(state.airPeakHeightM, state.airHeightM);
+      const frac = clamp(state.airElapsedSec / Math.max(0.45, state.airDurationSec), 0, 1);
+      // Smooth ease-in-out spin for 360° Air Reverse, or hold-and-return tweak for Grab Air!
+      const spinEase = state.airIsSpin360
+        ? frac * frac * (3 - 2 * frac)
+        : Math.sin(frac * Math.PI);
+      state.airSpinRad = state.airSpinTotalRad * spinEase;
+
+      if (state.airHeightM <= 0 && state.airVy < 0) {
+        // Stomped landing back onto the wave face!
+        const peakH = state.airPeakHeightM;
+        const wasCombo = state.airIsCombo;
+        const was360 = state.airIsSpin360;
+        state.airHeightM = 0;
+        state.airVy = 0;
+        state.airSpinRad = 0;
+        state.airSpinTotalRad = 0;
+        state.airCooldown = 0.65;
+        airborneNow = false;
+
+        if (sDist >= -0.35) {
+          state.rideAirs += 1;
+          if (wasCombo) state.ridePowerCombos += 1;
+          state.pumpPulse = 1.0; // absorb landing cleanly with knee compression!
+          state.sprayIntensity = 1.0;
+          const pts = Math.round((was360 ? 1850 : 1450) * (wasCombo ? 1.35 : 1.0) * clamp(peakH / 1.4, 0.85, 1.35));
+          state.maneuverBanner = was360
+            ? `🚀 STOMPED 360° AIR (${peakH.toFixed(1)}m)! +${pts}`
+            : `🚀 STOMPED GRAB AIR (${peakH.toFixed(1)}m)! +${pts}`;
+          state.maneuverTimer = 1.65;
+        }
+      }
+    }
+
+    state.y = ridePose.y + Math.max(0, state.airHeightM);
     state.speedMs = Math.hypot(state.vx, state.vz);
 
-    // Spray rooster-tail: deep bottom turns & hand-drag barrel stalls throw rich glassy spray!
-    state.sprayIntensity = clamp(
-      (state.speedMs - 2.2) / 6.0 +
-        Math.abs(state.railLean) * 0.42 +
-        state.bottomTurnDepth * 0.55 +
-        state.stallBlend * 0.48 +
-        state.pumpPulse * 0.45 +
-        state.snapPulse * 0.8,
-      0.08,
-      1.0,
-    );
+    // Spray rooster-tail: deep bottom turns & hand-drag barrel stalls throw rich glassy spray (none mid-air!)
+    state.sprayIntensity = airborneNow
+      ? 0.08
+      : clamp(
+          (state.speedMs - 2.2) / 6.0 +
+            Math.abs(state.railLean) * 0.42 +
+            state.bottomTurnDepth * 0.55 +
+            state.stallBlend * 0.48 +
+            state.pumpPulse * 0.45 +
+            state.snapPulse * 0.8,
+          0.08,
+          1.0,
+        );
 
     // Telemetry & Scoring
     state.rideTimeSec += clampedDt;
@@ -992,6 +1114,7 @@ export function stepSurferPhysics(
       powerCombos: state.ridePowerCombos,
       cutbacks: state.rideCutbacks,
       floaters: state.rideFloaters,
+      airs: state.rideAirs,
       pumps: state.ridePumps,
       barrelTimeSec: state.rideBarrelSec,
       barrelTakeoff: state.rideBarrelTakeoff,
@@ -1004,8 +1127,8 @@ export function stepSurferPhysics(
       state.banner = state.maneuverBanner;
     } else if (state.floaterSec > 0.18) {
       state.banner = "FLOATING THE LIP — DROP BACK IN!";
-    } else if (state.lipWindowSec > 0.08) {
-      state.banner = "AT THE LIP — TURN SHARP BACK DOWN TO SNAP!";
+    } else if (state.lipWindowSec > 0.08 || (canLaunchAir && sDist < 2.2)) {
+      state.banner = "AT THE LIP — PRESS [A] FOR AIR OR REVERSE ←/→ TO SNAP!";
     } else if (state.bottomTurnDepth > 0.42) {
       state.banner = "DEEP BOTTOM TURN — LOADING RAIL POWER!";
     } else if (state.pumpPulse > 0.45) {
@@ -1013,7 +1136,7 @@ export function stepSurferPhysics(
     } else if (handsFreeTube) {
       state.banner = "IN THE BARREL! (2.8× HANDS-FREE BONUS)";
     } else if (inTube && isStalling) {
-      state.banner = "✋ HAND-DRAG IN TUBE — RELEASE SPACE FOR BARREL BONUS!";
+      state.banner = "✋ HAND-DRAG IN TUBE — RELEASE S FOR BARREL BONUS!";
     } else if (isStalling) {
       state.banner = "✋ STALLING FOR THE BARREL — LET IT COVER YOU!";
     } else if (pocketBonus > 1.5) {
@@ -1031,6 +1154,7 @@ export function stepSurferPhysics(
     //      knocks you right off at ANY speed!
     const barrelActive = swell.barrelMode !== false && wave.curl >= 0.35;
     const inHeavyLipHazard =
+      !airborneNow &&
       swell.barrelMode !== false &&
       state.rideTimeSec > 0.7 &&
       wave.barrelLipHitZone;
@@ -1048,6 +1172,7 @@ export function stepSurferPhysics(
     const roofClearanceM =
       wave.barrelLipHeightM !== null ? wave.barrelLipHeightM - wave.height : 99;
     const hitBarrelCeiling =
+      !airborneNow &&
       swell.barrelMode !== false &&
       state.rideTimeSec > 0.55 &&
       ((wave.barrelLipHeightM !== null && sDist < 2.5 && roofClearanceM < 0.82) ||
@@ -1065,6 +1190,7 @@ export function stepSurferPhysics(
         powerCombos: state.ridePowerCombos,
         cutbacks: state.rideCutbacks,
         floaters: state.rideFloaters,
+        airs: state.rideAirs,
         pumps: state.ridePumps,
         barrelTimeSec: state.rideBarrelSec,
         barrelTakeoff: state.rideBarrelTakeoff,
@@ -1094,8 +1220,9 @@ export function stepSurferPhysics(
       return state;
     }
 
-    // 2) Strictly prevent riding through the back of the wave (ALL modes!)
+    // 2) Strictly prevent riding through the back of the wave (ALL modes — paused while mid-air!)
     const peeledOverTop =
+      !airborneNow &&
       state.rideTimeSec > 0.6 &&
       (sDist < -0.6 ||
         (state.snapPulse <= 0.02 &&
@@ -1123,6 +1250,7 @@ export function stepSurferPhysics(
         powerCombos: state.ridePowerCombos,
         cutbacks: state.rideCutbacks,
         floaters: state.rideFloaters,
+        airs: state.rideAirs,
         pumps: state.ridePumps,
         barrelTimeSec: state.rideBarrelSec,
         barrelTakeoff: state.rideBarrelTakeoff,
@@ -1305,7 +1433,11 @@ export function stepSurferPhysics(
     state.ridePowerCombos = 0;
     state.rideCutbacks = 0;
     state.rideFloaters = 0;
+    state.rideAirs = 0;
     state.ridePumps = 0;
+    state.airHeightM = 0;
+    state.airVy = 0;
+    state.airSpinRad = 0;
     state.rideBarrelSec = 0;
     // Huge bonus for high-commitment Barrel Takeoff (popping up directly underneath the pitching barrel roof!)
     const poppedInBarrel =
@@ -1343,7 +1475,7 @@ export function stepSurferPhysics(
       state.sprayIntensity = 1.0;
     } else {
       state.banner = `POPPED UP! (${Math.round(state.takeoffAngleDeg)}° ANGLE)`;
-      state.feedbackNote = `Carve ←/→ to PUMP speed · Hold SPACE to STALL & pull into the barrel · Reverse ←/→ at the lip to SNAP!`;
+      state.feedbackNote = `Carve ←/→ to PUMP speed · Hold S to STALL & pull into the barrel · Reverse ←/→ at the lip to SNAP!`;
       state.sprayIntensity = 0.75;
     }
     return state;

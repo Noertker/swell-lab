@@ -21,6 +21,7 @@ export interface RideMetricsInput {
   powerCombos: number;
   cutbacks: number;
   floaters: number;
+  airs?: number;
   pumps: number;
   barrelTimeSec: number;
   barrelTakeoff?: boolean;
@@ -47,6 +48,7 @@ export function evaluateWaveScore(
       powerCombos: 0,
       cutbacks: 0,
       floaters: 0,
+      airs: 0,
       pumps: 0,
       barrelTimeSec: 0,
       barrelTakeoff: false,
@@ -67,11 +69,13 @@ export function evaluateWaveScore(
   const speedPts = Math.round(Math.min(1200, speedExcess * 195 + Math.min(8, input.pumps) * 85));
 
   // 3) Maneuvers & Variety (the primary way to earn 5,000 – 10,000+ points!)
+  const airCount = input.airs ?? 0;
   const distinctTypes =
     (input.bottomTurns > 0 ? 1 : 0) +
     (input.topSnaps > 0 ? 1 : 0) +
     (input.cutbacks > 0 ? 1 : 0) +
     (input.floaters > 0 ? 1 : 0) +
+    (airCount > 0 ? 1 : 0) +
     (input.barrelTimeSec >= 0.4 || input.barrelTakeoff ? 1 : 0);
   const varietyMult =
     distinctTypes >= 4 ? 1.28 : distinctTypes === 3 ? 1.18 : distinctTypes === 2 ? 1.08 : 1.0;
@@ -79,10 +83,12 @@ export function evaluateWaveScore(
   const btCredit = Math.min(input.bottomTurns, 3) + Math.max(0, input.bottomTurns - 3) * 0.4;
   const snapCredit = Math.min(input.topSnaps, 3) + Math.max(0, input.topSnaps - 3) * 0.5;
   const cutCredit = Math.min(input.cutbacks, 3) + Math.max(0, input.cutbacks - 3) * 0.5;
+  const airCredit = Math.min(airCount, 3) + Math.max(0, airCount - 3) * 0.45;
 
   const maneuverPts = Math.round(
     (btCredit * 420 +
       snapCredit * 920 +
+      airCredit * 1450 +
       input.powerCombos * 620 +
       cutCredit * 850 +
       input.floaters * 720) *
@@ -110,6 +116,10 @@ export function evaluateWaveScore(
     highlight = `INSANE BARREL TAKEOFF + ${input.barrelTimeSec.toFixed(1)}s deep tube!`;
   } else if (input.barrelTakeoff) {
     highlight = `HIGH-COMMITMENT BARREL TAKEOFF! (+2,200 bonus)`;
+  } else if (airCount > 0 && input.barrelTimeSec >= 0.6) {
+    highlight = `INSANE BARREL + ${airCount} HUGE LIP AIR${airCount > 1 ? "S" : ""}!`;
+  } else if (airCount > 0) {
+    highlight = `STOMPED ${airCount} MASSIVE LIP AIR${airCount > 1 ? "S" : ""} OFF THE TOP!`;
   } else if (input.barrelTimeSec >= 1.2 && input.topSnaps > 0) {
     highlight = `Deep ${input.barrelTimeSec.toFixed(1)}s barrel + lip snap combo!`;
   } else if (input.barrelTimeSec >= 0.8) {
@@ -140,6 +150,7 @@ export function evaluateWaveScore(
     powerCombos: input.powerCombos,
     cutbacks: input.cutbacks,
     floaters: input.floaters,
+    airs: airCount,
     pumps: input.pumps,
     barrelTimeSec: Number(input.barrelTimeSec.toFixed(1)),
     barrelTakeoff: Boolean(input.barrelTakeoff),

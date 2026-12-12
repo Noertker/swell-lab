@@ -24,6 +24,7 @@ export interface WaveScoreBreakdown {
   powerCombos: number;
   cutbacks: number;
   floaters: number;
+  airs?: number;
   pumps: number;
   barrelTimeSec: number;
   barrelTakeoff?: boolean;
@@ -182,6 +183,7 @@ export interface ControlInput {
   spaceReleaseTimeMs: number;
   popupTriggerCount: number;
   duckDiveTriggerCount: number;
+  airTriggerCount: number;
 }
 
 export interface SurferSimState {
@@ -259,6 +261,7 @@ export interface SurferSimState {
   ridePowerCombos: number;
   rideCutbacks: number;
   rideFloaters: number;
+  rideAirs: number;
   ridePumps: number;
   rideBarrelSec: number;
   rideBarrelTakeoff: boolean;
@@ -278,6 +281,20 @@ export interface SurferSimState {
   /** Short recovery cooldown (seconds) before next Duck Dive */
   duckDiveCooldown: number;
   lastDuckDiveTriggerCount: number;
+  /** Height (meters) above the wave surface during a Lip Air */
+  airHeightM: number;
+  /** Vertical velocity (m/s) during a Lip Air */
+  airVy: number;
+  /** Current mid-air spin angle (radians) for 360° Air Reverse / tweaked Grab Air */
+  airSpinRad: number;
+  airSpinTotalRad: number;
+  airElapsedSec: number;
+  airDurationSec: number;
+  airPeakHeightM: number;
+  airIsCombo: boolean;
+  airIsSpin360: boolean;
+  airCooldown: number;
+  lastAirTriggerCount: number;
   /** Incremented whenever a wave ride ends or wipes out so Comp Mode captures the exact breakdown */
   lastCompletedWaveId: number;
   lastCompletedWave: WaveScoreBreakdown | null;

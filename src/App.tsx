@@ -145,6 +145,7 @@ export function App() {
     spaceReleaseTimeMs: 0,
     popupTriggerCount: 0,
     duckDiveTriggerCount: 0,
+    airTriggerCount: 0,
   });
 
   const handleResetLineup = useCallback(() => {
@@ -181,6 +182,10 @@ export function App() {
     s.duckDiveTimer = 0;
     s.duckDiveDepth = 0;
     s.duckDiveCooldown = 0;
+    s.airHeightM = 0;
+    s.airVy = 0;
+    s.airSpinRad = 0;
+    s.airCooldown = 0;
     s.banner = "WAVE LAUNCHED — PADDLE INTO POSITION!";
     s.feedbackNote =
       "Paddle freely anywhere (←/→ steer 360° · ↑ cruise · SPACE burst · D duck dive) · Meet the wave & pop up!";
@@ -462,8 +467,11 @@ export function App() {
         }
       }
 
-      if (code === "ArrowLeft" || code === "KeyA") inp.left = true;
+      if (code === "ArrowLeft") inp.left = true;
       if (code === "ArrowRight") inp.right = true;
+      if (code === "KeyA" && !e.repeat) {
+        inp.airTriggerCount += 1;
+      }
       if (code === "KeyD" && !e.repeat) {
         inp.duckDiveTriggerCount += 1;
       }
@@ -499,7 +507,7 @@ export function App() {
     const onKeyUp = (e: KeyboardEvent) => {
       const code = e.code;
       const inp = inputRef.current;
-      if (code === "ArrowLeft" || code === "KeyA") inp.left = false;
+      if (code === "ArrowLeft") inp.left = false;
       if (code === "ArrowRight") inp.right = false;
       if (code === "ArrowUp" || code === "KeyW") inp.up = false;
       if (code === "ArrowDown" || code === "KeyS") inp.down = false;

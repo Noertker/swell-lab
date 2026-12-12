@@ -388,9 +388,11 @@ export function CompOverlays({
               </small>
             </div>
             <div className="score-stat-box">
-              <span>FLOATERS</span>
-              <strong>{wave.floaters}</strong>
-              <small>lip rides</small>
+              <span>AIRS &amp; FLOATERS</span>
+              <strong>{(wave.airs ?? 0) + wave.floaters}</strong>
+              <small>
+                {wave.airs ?? 0} air · {wave.floaters} float
+              </small>
             </div>
             <div className="score-stat-box">
               <span>BARREL TIME</span>
