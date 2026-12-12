@@ -138,6 +138,15 @@ export function HudOverlay({
 
   const maxSpeedRef = Math.max(waveClass.waveSpeedPeakMs, paddle.burstSpeedMs, 5.5);
 
+  // Essential alerts remain visible even when Lab Panels are hidden (wipeout cause, missed wave,
+  // pop-up ready, shark warning, and scored maneuvers); ambient coaching chatter hides cleanly!
+  const isEssentialBanner =
+    hudState.phase === "wipeout" ||
+    hudState.phase === "missed" ||
+    hudState.phase === "popup_ready" ||
+    hudState.sharkThreat > 0.12 ||
+    (hudState.maneuverTimer > 0 && Boolean(hudState.maneuverBanner));
+
   return (
     <div className="hud-root">
       {/* ── Top Bar ───────────────────────────────────────────────────── */}
@@ -150,10 +159,12 @@ export function HudOverlay({
           </div>
         </div>
 
-        <div className="banner-stack">
-          <div className={bannerClass}>{hudState.banner}</div>
-          <div className="feedback-pill">{hudState.feedbackNote}</div>
-        </div>
+        {(panelsOpen || isEssentialBanner) && (
+          <div className="banner-stack">
+            <div className={bannerClass}>{hudState.banner}</div>
+            {panelsOpen && <div className="feedback-pill">{hudState.feedbackNote}</div>}
+          </div>
+        )}
 
         <div className="top-actions">
           <div className="seg-group" role="group" aria-label="Wave mode">
@@ -825,76 +836,80 @@ export function HudOverlay({
             </div>
           </div>
 
-          <div className="telemetry-strip">
-            <div className="tel-item">
-              <span>{hudState.phase === "riding" ? "SPEED" : "SPD / REQ"}</span>
-              <strong>
-                {hudState.phase === "riding"
-                  ? `${hudState.speedMs.toFixed(1)} m/s`
-                  : `${hudState.speedMs.toFixed(1)} / ${hudState.requiredCatchSpeedMs.toFixed(1)} m/s`}
-              </strong>
-            </div>
-            <div className="tel-item">
-              <span>{hudState.phase === "riding" ? "CARVE" : "HEADING"}</span>
-              <strong>{angleStr}</strong>
-            </div>
-            <div className="tel-item">
-              <span>BOARD LIFT</span>
-              <strong>+{hudState.currentLiftThrust.toFixed(1)} m/s²</strong>
-            </div>
-            <div className="tel-item">
-              <span>FACE SLOPE</span>
-              <strong>{hudState.localFaceSlopeDeg.toFixed(0)}°</strong>
-            </div>
-            <div className="tel-item">
-              <span>
-                {hudState.phase === "riding"
-                  ? "RIDE DIST"
-                  : hudState.isSetWave
-                    ? "⚡ BIG SET"
-                    : "NEXT WAVE"}
-              </span>
-              <strong>
-                {hudState.phase === "riding"
-                  ? `${hudState.rideDistanceM.toFixed(0)}m · ${hudState.rideTimeSec.toFixed(1)}s`
-                  : `${hudState.nextWaveEtaSec.toFixed(1)}s · ${hudState.nextWaveDistM.toFixed(0)}m`}
-              </strong>
-            </div>
-            <div className="tel-item">
-              <span>BEST / CAUGHT</span>
-              <strong>
-                {hudState.bestScore} · {hudState.wavesCaught}
-              </strong>
-            </div>
-          </div>
+          {panelsOpen && (
+            <>
+              <div className="telemetry-strip">
+                <div className="tel-item">
+                  <span>{hudState.phase === "riding" ? "SPEED" : "SPD / REQ"}</span>
+                  <strong>
+                    {hudState.phase === "riding"
+                      ? `${hudState.speedMs.toFixed(1)} m/s`
+                      : `${hudState.speedMs.toFixed(1)} / ${hudState.requiredCatchSpeedMs.toFixed(1)} m/s`}
+                  </strong>
+                </div>
+                <div className="tel-item">
+                  <span>{hudState.phase === "riding" ? "CARVE" : "HEADING"}</span>
+                  <strong>{angleStr}</strong>
+                </div>
+                <div className="tel-item">
+                  <span>BOARD LIFT</span>
+                  <strong>+{hudState.currentLiftThrust.toFixed(1)} m/s²</strong>
+                </div>
+                <div className="tel-item">
+                  <span>FACE SLOPE</span>
+                  <strong>{hudState.localFaceSlopeDeg.toFixed(0)}°</strong>
+                </div>
+                <div className="tel-item">
+                  <span>
+                    {hudState.phase === "riding"
+                      ? "RIDE DIST"
+                      : hudState.isSetWave
+                        ? "⚡ BIG SET"
+                        : "NEXT WAVE"}
+                  </span>
+                  <strong>
+                    {hudState.phase === "riding"
+                      ? `${hudState.rideDistanceM.toFixed(0)}m · ${hudState.rideTimeSec.toFixed(1)}s`
+                      : `${hudState.nextWaveEtaSec.toFixed(1)}s · ${hudState.nextWaveDistM.toFixed(0)}m`}
+                  </strong>
+                </div>
+                <div className="tel-item">
+                  <span>BEST / CAUGHT</span>
+                  <strong>
+                    {hudState.bestScore} · {hudState.wavesCaught}
+                  </strong>
+                </div>
+              </div>
 
-          <div className="controls-legend">
-            <span>
-              <kbd>←</kbd>
-              <kbd>→</kbd> Steer, Carve &amp; Pump
-            </span>
-            <span>
-              <kbd>↑</kbd> Cruise Paddle / Trim
-            </span>
-            <span>
-              <kbd>Hold SPACE</kbd> Burst Paddle
-            </span>
-            <span>
-              <kbd>S</kbd> / <kbd>↓</kbd> Barrel Stall
-            </span>
-            <span>
-              <kbd>A</kbd> Lip Air
-            </span>
-            <span>
-              <kbd>SPACE</kbd> / <kbd>↑</kbd> Pop Up
-            </span>
-            <span>
-              <kbd>D</kbd> Duck Dive
-            </span>
-            <span>
-              <kbd>R</kbd> Reset to Peak
-            </span>
-          </div>
+              <div className="controls-legend">
+                <span>
+                  <kbd>←</kbd>
+                  <kbd>→</kbd> Steer, Carve &amp; Pump
+                </span>
+                <span>
+                  <kbd>↑</kbd> Cruise Paddle / Trim
+                </span>
+                <span>
+                  <kbd>Hold SPACE</kbd> Burst Paddle
+                </span>
+                <span>
+                  <kbd>S</kbd> / <kbd>↓</kbd> Barrel Stall
+                </span>
+                <span>
+                  <kbd>A</kbd> Lip Air
+                </span>
+                <span>
+                  <kbd>SPACE</kbd> / <kbd>↑</kbd> Pop Up
+                </span>
+                <span>
+                  <kbd>D</kbd> Duck Dive
+                </span>
+                <span>
+                  <kbd>R</kbd> Reset to Peak
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
         <LineupRadar

@@ -543,7 +543,8 @@ export function stepSurferPhysics(
   if (state.phase === "wipeout" || state.phase === "missed") {
     state.recoveryTimer -= clampedDt;
     if (state.phase === "wipeout" && !state.boardStolen) {
-      // Falling splashes attract the shark immediately — it rushes in and chomps your board ~0.55s into any wipeout!
+      // Falling splashes attract the shark immediately — it rushes in and grabs your board ~0.55s into any wipeout!
+      // Keep the original wipeout cause banner & coaching feedback intact so players see WHY they fell!
       state.sharkThreat = 1;
       if (state.recoveryTimer <= 1.85) {
         state.boardStolen = true;
@@ -552,7 +553,6 @@ export function stepSurferPhysics(
         state.sharkStealZ = state.z;
         state.sharkStealHeading = state.headingRad;
         state.sprayIntensity = 1.0;
-        state.banner = "🦈 WIPEOUT — SHARK GOT YOUR BOARD!!";
       }
     }
     if (state.boardStolen) {
@@ -1198,6 +1198,7 @@ export function stepSurferPhysics(
             barrelTimeSec: state.rideBarrelSec,
             barrelTakeoff: state.rideBarrelTakeoff,
             endReason: "wipeout",
+            customHighlight: `💥 Caught an edge landing (${Math.round((absDelta * 180) / Math.PI)}° off line)!`,
           });
           state.lastCompletedWave = breakdown;
           state.lastCompletedWaveId += 1;
@@ -1455,6 +1456,9 @@ export function stepSurferPhysics(
         barrelTimeSec: state.rideBarrelSec,
         barrelTakeoff: state.rideBarrelTakeoff,
         endReason: "wipeout",
+        customHighlight: suckedOverFalls
+          ? "💥 Pitched through the barrel roof! Stay low on the wall!"
+          : "💥 Crushed by the falling barrel lip!",
       });
       state.lastCompletedWave = breakdown;
       state.lastCompletedWaveId += 1;
@@ -1673,6 +1677,7 @@ export function stepSurferPhysics(
         pumps: 0,
         barrelTimeSec: 0,
         endReason: "wipeout",
+        customHighlight: "💥 Pearled (nose-dived) on the steep drop — angle 25°–45°!",
       });
       state.lastCompletedWaveId += 1;
       state.phase = "wipeout";
@@ -1983,6 +1988,7 @@ export function stepSurferPhysics(
           pumps: 0,
           barrelTimeSec: 0,
           endReason: "wipeout",
+          customHighlight: "💥 Crushed by the barrel lip while paddling — press D to duck dive!",
         });
         state.lastCompletedWaveId += 1;
       }

@@ -26,6 +26,7 @@ export interface RideMetricsInput {
   barrelTimeSec: number;
   barrelTakeoff?: boolean;
   endReason: "completed" | "peeled" | "shoulder" | "wipeout" | "shark";
+  customHighlight?: string;
 }
 
 /**
@@ -58,9 +59,10 @@ export function evaluateWaveScore(
       maneuverPts: 0,
       barrelPts: 0,
       highlight:
-        input.endReason === "shark"
+        input.customHighlight ??
+        (input.endReason === "shark"
           ? "🦈 Time's up! A shark swam off with your board!"
-          : "Wipeout on the drop — shake it off!",
+          : "Wipeout on the drop — shake it off!"),
     };
   }
 
@@ -114,7 +116,9 @@ export function evaluateWaveScore(
   const judgeScore = Math.min(10, Math.round((totalPoints / 2000) * 10) / 10);
 
   let highlight = "Trimmed down the line — link turns & snaps to score higher!";
-  if (input.endReason === "shark") {
+  if (input.customHighlight) {
+    highlight = input.customHighlight;
+  } else if (input.endReason === "shark") {
     highlight = "🦈 A shark stole your board! Carve turns to shake it!";
   } else if (input.endReason === "wipeout") {
     highlight = "Knocked off by the barrel lip! Make the exit for full points!";
