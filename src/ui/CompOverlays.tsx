@@ -1,5 +1,7 @@
 import type {
   BathymetryConfig,
+  BoardConfig,
+  BoardShapeId,
   CatchDifficulty,
   CompPlayer,
   CompScreen,
@@ -7,6 +9,7 @@ import type {
   SwellConfig,
   WaveScoreBreakdown,
 } from "../sim/types";
+import { BOARD_PRESETS } from "../sim/surfPhysics";
 import {
   COUNTED_WAVES,
   WAVES_PER_PLAYER,
@@ -32,6 +35,8 @@ interface CompOverlaysProps {
   setSwell: React.Dispatch<React.SetStateAction<SwellConfig>>;
   bathy: BathymetryConfig;
   setBathy: React.Dispatch<React.SetStateAction<BathymetryConfig>>;
+  board: BoardConfig;
+  onSelectBoardShape: (shape: BoardShapeId) => void;
   catchDifficulty: CatchDifficulty;
   setCatchDifficulty: React.Dispatch<React.SetStateAction<CatchDifficulty>>;
   onStartComp: () => void;
@@ -57,6 +62,8 @@ export function CompOverlays({
   setSwell,
   bathy,
   setBathy,
+  board,
+  onSelectBoardShape,
   catchDifficulty,
   setCatchDifficulty,
   onStartComp,
@@ -269,6 +276,44 @@ export function CompOverlays({
               ))}
             </div>
           )}
+
+          <div className="ready-quiver-section">
+            <div className="comp-label-row">
+              <span>SELECT BOARD FOR THIS WAVE</span>
+              <strong>{BOARD_PRESETS[board.shape].name}</strong>
+            </div>
+            <div className="ready-quiver-grid">
+              {(["shortboard", "fish", "midlength", "longboard", "gun"] as BoardShapeId[]).map((id) => {
+                const spec = BOARD_PRESETS[id];
+                const isSelected = board.shape === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`ready-board-btn ${isSelected ? "active" : ""}`}
+                    onClick={() => onSelectBoardShape(id)}
+                  >
+                    <span className="ready-board-swatch" style={{ background: spec.defaultColor }} />
+                    <span className="ready-board-name">
+                      {id === "shortboard"
+                        ? "Shortboard"
+                        : id === "fish"
+                          ? "Twin Fish"
+                          : id === "midlength"
+                            ? "Mid-Length"
+                            : id === "longboard"
+                              ? "9'2\" Log"
+                              : "Step-Up"}
+                    </span>
+                    <small className="ready-board-meta">
+                      {spec.defaultLengthFt.toFixed(1)}&apos; · {spec.defaultVolumeL}L
+                    </small>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="ready-board-tagline">{BOARD_PRESETS[board.shape].tagline}</div>
+          </div>
 
           <div className="comp-actions-row">
             <button type="button" className="btn-primary-cta" onClick={onDropInReady}>

@@ -39,6 +39,7 @@ export interface CompPlayer {
   id: number;
   name: string;
   color: string;
+  boardShape?: BoardShapeId;
   waves: WaveScoreBreakdown[];
 }
 

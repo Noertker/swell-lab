@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type {
   BathymetryConfig,
   BoardConfig,
+  BoardShapeId,
   CameraMode,
   CatchDifficulty,
   CompPlayer,
@@ -196,14 +197,36 @@ export function App() {
     });
   }, []);
 
+  const applyBoardPreset = useCallback((shape: BoardShapeId) => {
+    const spec = BOARD_PRESETS[shape];
+    setBoard({
+      shape,
+      volumeL: spec.defaultVolumeL,
+      lengthFt: spec.defaultLengthFt,
+      rocker: spec.defaultRocker,
+      color: spec.defaultColor,
+    });
+  }, []);
+
+  const handleSelectCompBoard = useCallback(
+    (shape: BoardShapeId) => {
+      applyBoardPreset(shape);
+      setPlayers((prev) =>
+        prev.map((p, idx) => (idx === currentPlayerIdx ? { ...p, boardShape: shape } : p)),
+      );
+    },
+    [applyBoardPreset, currentPlayerIdx],
+  );
+
   const buildFreshRoster = useCallback((): CompPlayer[] => {
     return Array.from({ length: playerCount }, (_, idx) => ({
       id: idx,
       name: (playerNames[idx] || "").trim() || `Surfer ${idx + 1}`,
       color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
+      boardShape: board.shape,
       waves: [],
     }));
-  }, [playerCount, playerNames]);
+  }, [playerCount, playerNames, board.shape]);
 
   const handleStartComp = useCallback(() => {
     clearWipeoutSummaryTimer();
@@ -248,6 +271,8 @@ export function App() {
     }
     const nextPlayerIdx = (currentPlayerIdx + 1) % players.length;
     const nextRound = nextPlayerIdx === 0 ? currentRound + 1 : currentRound;
+    const nextBoardShape = players[nextPlayerIdx]?.boardShape;
+    if (nextBoardShape) applyBoardPreset(nextBoardShape);
     setCurrentPlayerIdx(nextPlayerIdx);
     setCurrentRound(nextRound);
     hasPoppedUpThisTurnRef.current = false;
@@ -255,7 +280,7 @@ export function App() {
     setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
     handleResetLineup();
     setCompScreen("ready");
-  }, [clearWipeoutSummaryTimer, players, currentPlayerIdx, currentRound, handleResetLineup]);
+  }, [clearWipeoutSummaryTimer, players, currentPlayerIdx, currentRound, applyBoardPreset, handleResetLineup]);
 
   const handleRematch = useCallback(() => {
     clearWipeoutSummaryTimer();
@@ -578,6 +603,8 @@ export function App() {
         setSwell={setSwell}
         bathy={bathy}
         setBathy={setBathy}
+        board={board}
+        onSelectBoardShape={handleSelectCompBoard}
         catchDifficulty={catchDifficulty}
         setCatchDifficulty={setCatchDifficulty}
         onStartComp={handleStartComp}
