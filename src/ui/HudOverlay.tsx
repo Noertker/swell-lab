@@ -245,7 +245,7 @@ export function HudOverlay({
           </div>
 
           <button type="button" className="icon-btn" onClick={onResetLineup}>
-            Launch Wave [R]
+            Reset to Peak [R]
           </button>
           <button type="button" className="icon-btn" onClick={onOpenMenu}>
             🏆 Menu
@@ -869,7 +869,7 @@ export function HudOverlay({
               <kbd>D</kbd> Duck Dive
             </span>
             <span>
-              <kbd>R</kbd> Fresh Wave
+              <kbd>R</kbd> Reset to Peak
             </span>
           </div>
         </div>

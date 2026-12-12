@@ -191,7 +191,7 @@ export function App() {
     s.airRollTweak = 0;
     s.airBufferSec = 0;
     s.airCooldown = 0;
-    s.banner = "WAVE LAUNCHED — PADDLE INTO POSITION!";
+    s.banner = "AT THE PEAK — PADDLE INTO POSITION!";
     s.feedbackNote =
       "Paddle freely anywhere (←/→ steer 360° · ↑ cruise · SPACE burst · D duck dive) · Meet the wave & pop up!";
     // Launch a fresh single Hero Wave cleanly ~34m offshore so you can paddle to meet it!
