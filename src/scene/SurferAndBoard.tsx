@@ -200,7 +200,7 @@ export function SurferAndBoard({
     // Tumble cleanly on impact (0 -> 0.65), then smoothly right the board & bob back onto deck (0.65 -> 1.0)!
     const wipeSettle = wipeProg < 0.65 ? wipeProg / 0.65 : Math.max(0, 1 - (wipeProg - 0.65) / 0.35);
 
-    const airBlend = Math.min(1, Math.max(0, s.airHeightM / 0.75)) * (1 - (isWipeout ? 1 : 0));
+    const airBlend = Math.min(1, Math.max(0, s.airHeightM / 0.45)) * (1 - (isWipeout ? 1 : 0));
     const airTweakPitch = airBlend * s.airPitchTweak;
     const airTweakRoll = airBlend * s.airRollTweak;
 

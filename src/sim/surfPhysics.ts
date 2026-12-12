@@ -953,8 +953,8 @@ export function stepSurferPhysics(
       -0.74,
       0.74,
     );
-    const targetRoll = clamp(waveBankRad * 0.72 + railBite, -0.78, 0.78);
-    state.rollRad += (targetRoll - state.rollRad) * Math.min(1, clampedDt * 11);
+    const targetRoll = inMidAirNow ? 0 : clamp(waveBankRad * 0.72 + railBite, -0.78, 0.78);
+    state.rollRad += (targetRoll - state.rollRad) * Math.min(1, clampedDt * (inMidAirNow ? 8 : 11));
 
     const prePose = computeBoardFloatPose(
       state.x,
@@ -972,9 +972,11 @@ export function stepSurferPhysics(
       undefined,
       proRealism,
     );
-    // Visual pitch: stalling weights the tail pad slightly lifting the nose ~6° into the stall!
+    // Visual pitch: while airborne, smoothly level out slightly nose-down toward the landing transition
+    // (never reading the steep +30° wave wall underneath and leaning backward!)
     const stallPitchLift = state.stallBlend * 0.11;
-    state.pitchRad += (prePose.targetPitch + pumpPitchBob + stallPitchLift - state.pitchRad) * Math.min(1, clampedDt * 14);
+    const targetPitchNow = inMidAirNow ? -0.06 : prePose.targetPitch + pumpPitchBob + stallPitchLift;
+    state.pitchRad += (targetPitchNow - state.pitchRad) * Math.min(1, clampedDt * (inMidAirNow ? 9 : 14));
     const ridePose = computeBoardFloatPose(
       state.x,
       state.z,
@@ -1026,15 +1028,15 @@ export function stepSurferPhysics(
     }
 
     if (wantsAirNow && canLaunchAir) {
-      // Natural lip release: keep the surfer's EXACT heading, pose, and horizontal momentum (ZERO frame-1 snap!)
-      // Vertical release velocity scales smoothly with approach speed up the face!
-      const boardAirPop = 0.88 + clamp(spec.turnAgility, 0.6, 1.45) * 0.14;
-      const launchVy = clamp((state.speedMs - 1.5) * 0.78, 3.0, 6.8) * boardAirPop;
-      const airGravity = G * 0.9;
+      // Natural realistic lip release: keep exact heading, pose & horizontal momentum (ZERO frame-1 snap!)
+      // Realistic surfing air heights: ~0.4-0.8m on normal lip hits, ~1.2-1.5m on huge max-speed boosts!
+      const boardAirPop = 0.9 + clamp(spec.turnAgility, 0.6, 1.45) * 0.12;
+      const launchVy = clamp((state.speedMs - 1.8) * 0.56, 2.5, 5.1) * boardAirPop;
+      const airGravity = G;
       state.airVy = launchVy;
       state.airHeightM = 0;
       state.airElapsedSec = 0;
-      state.airDurationSec = Math.max(0.55, (2 * launchVy) / airGravity);
+      state.airDurationSec = Math.max(0.45, (2 * launchVy) / airGravity);
       state.airPeakHeightM = 0;
       state.airIsCombo = state.bottomTurnPower >= 0.65;
       state.airIsSpin360 = false;
@@ -1056,10 +1058,10 @@ export function stepSurferPhysics(
     }
 
     // Step mid-air vertical trajectory + live 4-arrow mid-air board control!
-    // ←/→: spin board & bank roll + steer landing line; ↑/↓: tweak nose pitch down/up + hang adjustment!
+    // ←/→: spin board & bank roll + steer landing line; ↑/↓: subtle nose pitch tweak & hang adjustment!
     let airborneNow = state.airHeightM > 0 || state.airVy > 0;
     if (airborneNow) {
-      const airGravity = G * 0.9;
+      const airGravity = G;
       state.airElapsedSec += clampedDt;
       state.airVy -= airGravity * clampedDt;
       state.airHeightM += state.airVy * clampedDt;
@@ -1078,9 +1080,9 @@ export function stepSurferPhysics(
       }
 
       // Live arrow-key mid-air board movement (~1.65x water carving rate for crisp, controllable aerials):
-      //  - Medium speed + ←/→ = snappy Air to Re-Entry (~130°-170°)
+      //  - Medium speed + ←/→ = snappy Air to Re-Entry (~110°-160°)
       //  - High speed + long hangtime + ←/→ = 180° Air Reverse or full 360° Air Reverse!
-      //  - ↑ / ↓ pitches nose down/up & subtly adjusts hang line.
+      //  - ↑ / ↓ subtly pitches nose down/up without leaning backward!
       const airSpeedSpinBoost = clamp((state.speedMs - 4.0) / 5.5, 0, 1) * 0.75;
       const naturalAirTurnRate =
         (1.35 + clamp(spec.turnAgility, 0.6, 1.45) * 0.85 + airSpeedSpinBoost) * 1.65;
@@ -1090,12 +1092,13 @@ export function stepSurferPhysics(
         state.vx += fSideX * steer * 1.6 * clampedDt;
         state.vz += fSideZ * steer * 1.6 * clampedDt;
       }
-      const targetAirRoll = state.railLean * 0.42;
+      const targetAirRoll = state.railLean * 0.28;
       state.airRollTweak += (targetAirRoll - state.airRollTweak) * Math.min(1, clampedDt * 8);
 
       const pitchInput = (input.down ? 1 : 0) - (input.up ? 1 : 0);
-      const naturalPitch = state.airVy > 0 ? 0.2 : -0.18;
-      const targetAirPitch = pitchInput !== 0 ? pitchInput * 0.46 : naturalPitch;
+      // Balanced forward stance in the air: slight +3° lift on pop, smoothly pitching nose-down (-9°) into landing!
+      const naturalPitch = state.airVy > 0 ? 0.05 : -0.15;
+      const targetAirPitch = pitchInput !== 0 ? pitchInput * 0.24 : naturalPitch;
       state.airPitchTweak += (targetAirPitch - state.airPitchTweak) * Math.min(1, clampedDt * 9);
       if (pitchInput !== 0) {
         const airNudge = -pitchInput * 1.4 * clampedDt;
