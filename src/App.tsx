@@ -190,6 +190,7 @@ export function App() {
     s.airPitchTweak = 0;
     s.airRollTweak = 0;
     s.airBufferSec = 0;
+    s.revertSpinRad = 0;
     s.airCooldown = 0;
     s.banner = "AT THE PEAK — PADDLE INTO POSITION!";
     s.feedbackNote =

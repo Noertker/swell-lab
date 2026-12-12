@@ -299,6 +299,8 @@ export interface SurferSimState {
   airIsSpin360: boolean;
   airCooldown: number;
   airBufferSec: number;
+  /** Residual 180° tailslide revert angle (radians) smoothly unwinding on water after a clean Reverse landing */
+  revertSpinRad: number;
   lastAirTriggerCount: number;
   /** Incremented whenever a wave ride ends or wipes out so Comp Mode captures the exact breakdown */
   lastCompletedWaveId: number;

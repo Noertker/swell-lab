@@ -207,7 +207,7 @@ export function SurferAndBoard({
     if (rootRef.current) {
       rootRef.current.position.set(s.x, s.y, s.z);
       rootRef.current.rotation.order = "YXZ";
-      rootRef.current.rotation.y = -s.headingRad + s.airSpinRad;
+      rootRef.current.rotation.y = -s.headingRad + s.airSpinRad + s.revertSpinRad;
       rootRef.current.rotation.x = s.pitchRad + airTweakPitch + wipeSettle * 1.45;
       rootRef.current.rotation.z = -s.rollRad - airTweakRoll + wipeSettle * 3.1;
     }

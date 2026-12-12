@@ -357,6 +357,7 @@ export function createInitialSurferState(bathy: BathymetryConfig): SurferSimStat
     airIsSpin360: false,
     airCooldown: 0,
     airBufferSec: 0,
+    revertSpinRad: 0,
     lastAirTriggerCount: 0,
     lastCompletedWaveId: 0,
     lastCompletedWave: null,
@@ -551,6 +552,7 @@ export function stepSurferPhysics(
     state.airSpinRad = 0;
     state.airPitchTweak = 0;
     state.airRollTweak = 0;
+    state.revertSpinRad = 0;
     state.stamina = Math.min(100, state.stamina + clampedDt * 22);
     state.isBursting = false;
     state.sprayIntensity = state.phase === "wipeout" ? Math.max(0, state.recoveryTimer * 0.4) : 0;
@@ -1057,6 +1059,17 @@ export function stepSurferPhysics(
       state.maneuverTimer = 1.25;
     }
 
+    // Smoothly unwind any active 180° reverse tailslide revert back into clean forward rail alignment!
+    if (Math.abs(state.revertSpinRad) > 0.01) {
+      const unwindStep = 7.2 * clampedDt;
+      if (Math.abs(state.revertSpinRad) <= unwindStep) {
+        state.revertSpinRad = 0;
+      } else {
+        state.revertSpinRad -= Math.sign(state.revertSpinRad) * unwindStep;
+      }
+      state.sprayIntensity = Math.max(state.sprayIntensity, 0.95);
+    }
+
     // Step mid-air vertical trajectory + live 4-arrow mid-air board control!
     // ←/→: spin board & bank roll + steer landing line; ↑/↓: subtle nose pitch tweak & hang adjustment!
     let airborneNow = state.airHeightM > 0 || state.airVy > 0;
@@ -1107,19 +1120,30 @@ export function stepSurferPhysics(
       }
 
       if (state.airHeightM <= 0 && state.airVy < 0) {
-        // Stomped landing: fold mid-air spin seamlessly into headingRad & lock fins onto the steep face
-        // so you ride cleanly out of the re-entry with ZERO snap or slide-over-the-back!
+        // Evaluate landing alignment:
+        //  - Clean forward (`|delta| <= 53°`): Stomped clean landing!
+        //  - Smooth reverse (`|delta| >= 141°`, low roll): Smooth tail-first Reverse -> Auto 180° Revert slide!
+        //  - Sideways / caught edge (`53° < |delta| < 141°`): Crash wipeout (forgiving on Easy Mode)!
         const peakH = state.airPeakHeightM;
         const wasCombo = state.airIsCombo;
         const maxSpinRad = state.airSpinTotalRad;
         const did360 = maxSpinRad >= 4.9;
-        const didReverse = !did360 && maxSpinRad >= 2.6;
-        const didReEntry = !did360 && !didReverse && maxSpinRad >= 0.7;
+        const didReverseSpin = !did360 && maxSpinRad >= 2.5;
+        const didReEntry = !did360 && !didReverseSpin && maxSpinRad >= 0.7;
 
-        let landedHeading = state.headingRad - state.airSpinRad;
-        while (landedHeading > Math.PI) landedHeading -= Math.PI * 2;
-        while (landedHeading < -Math.PI) landedHeading += Math.PI * 2;
-        state.headingRad = clamp(landedHeading, -1.35, 1.35);
+        let boardYaw = state.headingRad - state.airSpinRad;
+        while (boardYaw > Math.PI) boardYaw -= Math.PI * 2;
+        while (boardYaw < -Math.PI) boardYaw += Math.PI * 2;
+
+        const travelHeading = Math.atan2(state.vx, -state.vz);
+        let landDelta = boardYaw - travelHeading;
+        while (landDelta > Math.PI) landDelta -= Math.PI * 2;
+        while (landDelta < -Math.PI) landDelta += Math.PI * 2;
+        const absDelta = Math.abs(landDelta);
+
+        const cleanForward = absDelta <= 0.92; // within ±53° of straight forward
+        const smoothReverse = absDelta >= 2.46 && Math.abs(state.airRollTweak) < 0.36; // within ±39° of clean 180° tail-first!
+        const caughtEdgeCrash = !isEasyMode && !cleanForward && !smoothReverse;
 
         state.airHeightM = 0;
         state.airVy = 0;
@@ -1130,11 +1154,61 @@ export function stepSurferPhysics(
         state.airCooldown = 0.65;
         airborneNow = false;
 
+        if (caughtEdgeCrash) {
+          const breakdown = evaluateWaveScore({
+            rideDistanceM: state.rideDistanceM,
+            rideTimeSec: state.rideTimeSec,
+            maxSpeedMs: state.maxRideSpeedMs,
+            bottomTurns: state.rideBottomTurns,
+            topSnaps: state.rideTopSnaps,
+            powerCombos: state.ridePowerCombos,
+            cutbacks: state.rideCutbacks,
+            floaters: state.rideFloaters,
+            airs: state.rideAirs,
+            pumps: state.ridePumps,
+            barrelTimeSec: state.rideBarrelSec,
+            barrelTakeoff: state.rideBarrelTakeoff,
+            endReason: "wipeout",
+          });
+          state.lastCompletedWave = breakdown;
+          state.lastCompletedWaveId += 1;
+          state.bestScore = Math.max(state.bestScore, breakdown.totalPoints);
+
+          state.phase = "wipeout";
+          state.recoveryTimer = 2.0;
+          state.inBarrel = false;
+          state.stallBlend = 0;
+          state.revertSpinRad = 0;
+          state.sprayIntensity = 1.0;
+          state.banner = `💥 CAUGHT AN EDGE ON LANDING! (${Math.round((absDelta * 180) / Math.PI)}° OFF)`;
+          state.feedbackNote =
+            "Land straight forward (or cleanly 180° reverse for an auto-revert) using ←/→ in the air!";
+          return state;
+        }
+
+        if (smoothReverse) {
+          // Clean 180° tail-first reverse landing -> smoothly revert the board back forward on the water!
+          const rideHeading = clamp(travelHeading, -1.35, 1.35);
+          state.headingRad = rideHeading;
+          // Exact visual continuity at touch-down: -rideHeading + revertSpinRad === -boardYaw!
+          let revOffset = rideHeading - boardYaw;
+          while (revOffset > Math.PI) revOffset -= Math.PI * 2;
+          while (revOffset < -Math.PI) revOffset += Math.PI * 2;
+          state.revertSpinRad = revOffset;
+        } else {
+          state.headingRad = clamp(boardYaw, -1.35, 1.35);
+          state.revertSpinRad = 0;
+        }
+
         if (sDist >= -0.45) {
           // Fins bite into the steep face on stomp, carrying clean drive down the line!
           const landFwdX = Math.sin(state.headingRad);
           const landFwdZ = -Math.cos(state.headingRad);
-          const landSpeed = clamp(Math.max(Math.hypot(state.vx, state.vz) * 0.94, wave.phaseSpeed * 1.08), 4.2, 8.6);
+          const landSpeed = clamp(
+            Math.max(Math.hypot(state.vx, state.vz) * (smoothReverse ? 0.88 : 0.94), wave.phaseSpeed * 1.06),
+            4.2,
+            8.6,
+          );
           state.vx = landFwdX * landSpeed;
           state.vz = landFwdZ * landSpeed;
           state.railLean *= 0.2;
@@ -1148,12 +1222,12 @@ export function stepSurferPhysics(
           if (wasCombo) state.ridePowerCombos += 1;
           state.pumpPulse = 1.0; // absorb landing cleanly with knee compression!
           state.sprayIntensity = 1.0;
-          const basePts = did360 ? 2250 : didReverse ? 1800 : didReEntry ? 1550 : 1400;
-          const pts = Math.round(basePts * (wasCombo ? 1.3 : 1.0) * clamp(peakH / 1.4, 0.85, 1.35));
+          const basePts = did360 ? 2250 : smoothReverse ? 2050 : didReverseSpin ? 1800 : didReEntry ? 1550 : 1400;
+          const pts = Math.round(basePts * (wasCombo ? 1.3 : 1.0) * clamp(peakH / 0.9, 0.85, 1.35));
           state.maneuverBanner = did360
             ? `🚀 STOMPED 360° AIR REVERSE (${peakH.toFixed(1)}m)! +${pts}`
-            : didReverse
-              ? `🚀 STOMPED AIR REVERSE (${peakH.toFixed(1)}m)! +${pts}`
+            : smoothReverse
+              ? `🔄 STOMPED AIR REVERSE → REVERT (${peakH.toFixed(1)}m)! +${pts}`
               : didReEntry
                 ? `🚀 STOMPED AIR TO RE-ENTRY (${peakH.toFixed(1)}m)! +${pts}`
                 : `🚀 STOMPED GRAB AIR (${peakH.toFixed(1)}m)! +${pts}`;
@@ -1538,6 +1612,7 @@ export function stepSurferPhysics(
     state.airSpinRad = 0;
     state.airPitchTweak = 0;
     state.airRollTweak = 0;
+    state.revertSpinRad = 0;
     state.rideBarrelSec = 0;
     // Huge bonus for high-commitment Barrel Takeoff (popping up directly underneath the pitching barrel roof!)
     const poppedInBarrel =
