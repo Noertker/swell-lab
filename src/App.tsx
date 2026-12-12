@@ -263,6 +263,13 @@ export function App() {
       player: updatedPlayers[currentPlayerIdx],
       wave: scoredWave,
     });
+    // On wipeout, let the crash & board-tumble animation play visibly for ~1.1s before showing the score card!
+    if (scoredWave.endReason === "wipeout") {
+      const timer = window.setTimeout(() => {
+        setCompScreen("wave_summary");
+      }, 1150);
+      return () => window.clearTimeout(timer);
+    }
     setCompScreen("wave_summary");
   }, [gameMode, compScreen, hudState.lastCompletedWaveId, hudState.lastCompletedWave, players, currentPlayerIdx]);
 

@@ -999,7 +999,7 @@ export function stepSurferPhysics(
     //    - Entering & exiting through the OPEN END of the tube along the concave inner wall is 100% safe!
     //    - Punching through the FRONT CRASHING LIP WALL (barrelLipHitZone, evaluated at exact crown curl)
     //      knocks you right off at ANY speed!
-    const barrelActive = swell.barrelMode !== false && wave.curl >= 0.55;
+    const barrelActive = swell.barrelMode !== false && wave.curl >= 0.35;
     const inHeavyLipHazard =
       swell.barrelMode !== false &&
       state.rideTimeSec > 0.7 &&
@@ -1012,10 +1012,11 @@ export function stepSurferPhysics(
     }
 
     const hitByFallingLip = state.lipHitExposureSec >= 0.1;
+    // Coming up through the top roof of the barrel ALWAYS crashes/pitches you over the falls!
     const suckedOverFalls =
       barrelActive &&
-      state.rideTimeSec > 0.85 &&
-      sDist < -0.6;
+      state.rideTimeSec > 0.55 &&
+      (sDist < -0.22 || (state.snapPulse <= 0.02 && sDist < 0.25 && climbingUpOut));
 
     if (hitByFallingLip || suckedOverFalls) {
       const breakdown = evaluateWaveScore({
@@ -1039,13 +1040,14 @@ export function stepSurferPhysics(
       state.recoveryTimer = 2.0;
       state.lipHitExposureSec = 0;
       state.inBarrel = false;
+      state.stallBlend = 0;
       state.sprayIntensity = 1.0;
       state.banner = suckedOverFalls
-        ? "PITCHED OVER THE FALLS!"
-        : "CRUSHED BY THE BARREL LIP!";
+        ? "💥 PITCHED THROUGH THE BARREL ROOF!"
+        : "💥 CRUSHED BY THE BARREL LIP!";
       state.feedbackNote = suckedOverFalls
-        ? `Went behind the pitching barrel crest! Stay on the concave wall and pump down the line to shoot out the exit!`
-        : `Hit by the falling barrel lip! Tuck closer to the inner concave wall or pump [SPACE] to outrun the curtain!`;
+        ? `Crashed out through the top of the barrel! Stay low on the concave wall and exit out the open end!`
+        : `Hit by the falling front lip! Stay tucked inside the pocket and shoot out the open end!`;
       return state;
     }
 
