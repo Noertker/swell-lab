@@ -1309,8 +1309,8 @@ export function stepSurferPhysics(
     state.bestScore = Math.max(state.bestScore, liveEval.totalPoints);
 
     // ── SHARK CHASE: Riding Straight Too Long Without Turning! ───────────
-    // If you cruise straight without carving a turn (`|railLean| < 0.28`), a shark locks onto your tail
-    // after 3.8s and lunges up to STEAL YOUR SURFBOARD at 7.5s! Carve a turn to shake it off!
+    // If you cruise straight without carving a turn (`|railLean| < 0.34`), a shark locks onto your tail
+    // after 1.6s and lunges up to STEAL YOUR SURFBOARD at 4.2s! Carve a turn to shake it off!
     const activelyCarving =
       Math.abs(state.railLean) >= 0.34 ||
       state.snapPulse > 0.08 ||
@@ -1318,13 +1318,13 @@ export function stepSurferPhysics(
       Math.abs(state.revertSpinRad) > 0.1;
     if (activelyCarving) {
       state.straightLineSec = Math.max(0, state.straightLineSec - clampedDt * 4.5);
-    } else if (state.rideTimeSec > 0.8) {
+    } else if (state.rideTimeSec > 0.45) {
       state.straightLineSec += clampedDt;
     }
 
-    state.sharkThreat = clamp((state.straightLineSec - 3.6) / 3.9, 0, 1);
+    state.sharkThreat = clamp((state.straightLineSec - 1.6) / 2.6, 0, 1);
 
-    if (state.straightLineSec >= 7.5) {
+    if (state.straightLineSec >= 4.2) {
       const breakdown = evaluateWaveScore({
         rideDistanceM: state.rideDistanceM,
         rideTimeSec: state.rideTimeSec,

@@ -221,12 +221,13 @@ export function Sharks({
       // Stalk straight up behind the surfer's tail as they straight-line without turning!
       const fwdX = Math.sin(s.headingRad);
       const fwdZ = -Math.cos(s.headingRad);
-      const chaseDist = 14.5 - s.sharkThreat * 12.6; // closes from 14.5m -> 1.9m!
-      const weave = Math.sin(t * 4.5) * (1 - s.sharkThreat) * 1.4;
+      const chaseDist = 12.5 - s.sharkThreat * 11.1; // closes rapidly from 12.5m -> 1.4m!
+      const weave = Math.sin(t * 5.0) * (1 - s.sharkThreat) * 1.2;
       targetX = s.x - fwdX * chaseDist - fwdZ * weave;
       targetZ = s.z - fwdZ * chaseDist + fwdX * weave;
-      swimSpeed = 11.5 + s.sharkThreat * 7.5;
-      bodySubmerge = 0.16 - s.sharkThreat * 0.1;
+      const distGap = Math.hypot(targetX - hunterPos.current.x, targetZ - hunterPos.current.z);
+      swimSpeed = (distGap > 12 ? 25 : 16.5) + s.sharkThreat * 11.5;
+      bodySubmerge = 0.14 - s.sharkThreat * 0.1;
     } else if (compUrgency > 0.05 && s.phase !== "riding") {
       // Circle tighter and faster around the surfer during the final 9s of the 30s Comp clock!
       const radius = 17.5 - compUrgency * 14.5; // tightens from 17.5m -> 3.0m!
