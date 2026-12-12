@@ -10,7 +10,7 @@ import type {
   SwellConfig,
   WaveScoreBreakdown,
 } from "../sim/types";
-import { BOARD_PRESETS } from "../sim/surfPhysics";
+import { BOARD_PRESETS, resolveBoardConfig } from "../sim/surfPhysics";
 import { classifyWave } from "../sim/waveField";
 import {
   type CompRoundBreak,
@@ -19,6 +19,7 @@ import {
   formatWindLabel,
   getPresetById,
 } from "../sim/compTour";
+import type { SavedCustomBoard } from "../sim/customBoards";
 import {
   COUNTED_WAVES,
   WAVES_PER_PLAYER,
@@ -48,13 +49,17 @@ interface CompOverlaysProps {
   bathy: BathymetryConfig;
   setBathy: React.Dispatch<React.SetStateAction<BathymetryConfig>>;
   board: BoardConfig;
+  customBoards: SavedCustomBoard[];
+  activeCustomBoardId: string | null;
   onSelectBoardShape: (shape: BoardShapeId) => void;
+  onSelectCustomBoard: (saved: SavedCustomBoard) => void;
   catchDifficulty: CatchDifficulty;
   setCatchDifficulty: React.Dispatch<React.SetStateAction<CatchDifficulty>>;
   graphicsQuality: GraphicsQuality;
   setGraphicsQuality: React.Dispatch<React.SetStateAction<GraphicsQuality>>;
   onStartComp: () => void;
   onStartFreeSurf: () => void;
+  onOpenShapingRoom: () => void;
   onDropInReady: () => void;
   onAdvanceFromSummary: () => void;
   onRematch: () => void;
@@ -80,13 +85,17 @@ export function CompOverlays({
   bathy: _bathy,
   setBathy: _setBathy,
   board,
+  customBoards,
+  activeCustomBoardId,
   onSelectBoardShape,
+  onSelectCustomBoard,
   catchDifficulty,
   setCatchDifficulty,
   graphicsQuality,
   setGraphicsQuality,
   onStartComp,
   onStartFreeSurf,
+  onOpenShapingRoom,
   onDropInReady,
   onAdvanceFromSummary,
   onRematch,
@@ -284,7 +293,6 @@ export function CompOverlays({
                 {(
                   [
                     { id: "low", label: "Low" },
-                    { id: "med", label: "Med" },
                     { id: "high", label: "High" },
                   ] as { id: GraphicsQuality; label: string }[]
                 ).map((q) => (
@@ -315,6 +323,15 @@ export function CompOverlays({
             </button>
             <button type="button" className="btn-secondary-cta" onClick={onStartFreeSurf}>
               🌊 Free Surf Sandbox
+            </button>
+            <button type="button" className="btn-shaping-cta" onClick={onOpenShapingRoom}>
+              <span>🛠️ Shaping Room</span>
+              <small>
+                {(() => {
+                  const c = resolveBoardConfig(board);
+                  return `${c.lengthFt.toFixed(1)}' · ${c.volumeL.toFixed(0)}L · ${c.fins}`;
+                })()}
+              </small>
             </button>
           </div>
         </div>
@@ -432,7 +449,7 @@ export function CompOverlays({
             <div className="ready-quiver-grid">
               {(["shortboard", "fish", "midlength", "longboard", "gun"] as BoardShapeId[]).map((id) => {
                 const spec = BOARD_PRESETS[id];
-                const isSelected = board.shape === id;
+                const isSelected = !activeCustomBoardId && board.shape === id;
                 const isMatch = currentRoundBreak?.recommendedBoards.includes(id) ?? false;
                 return (
                   <button
@@ -461,8 +478,36 @@ export function CompOverlays({
                 );
               })}
             </div>
+            {customBoards.length > 0 && (
+              <div className="ready-custom-quiver">
+                <div className="ready-custom-label">🛠️ MY CUSTOM SHAPED BOARDS</div>
+                <div className="ready-custom-grid">
+                  {customBoards.map((cb) => {
+                    const isSelected = activeCustomBoardId === cb.id;
+                    return (
+                      <button
+                        key={cb.id}
+                        type="button"
+                        className={`ready-board-btn ready-custom-btn ${isSelected ? "active" : ""}`}
+                        onClick={() => onSelectCustomBoard(cb)}
+                      >
+                        <span className="ready-board-swatch" style={{ background: cb.board.color }} />
+                        <span className="ready-board-name">{cb.name}</span>
+                        <small className="ready-board-meta">
+                          {cb.board.lengthFt.toFixed(1)}&apos; · {Math.round(cb.board.volumeL)}L ·{" "}
+                          {cb.board.fins ?? "thruster"}
+                        </small>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="ready-board-tagline">
-              {BOARD_PRESETS[board.shape].tagline} · <strong>30s</strong> to paddle in &amp; pop up!
+              {activeCustomBoardId
+                ? `Custom board: ${customBoards.find((b) => b.id === activeCustomBoardId)?.name ?? "Saved Custom"} (${board.lengthFt.toFixed(1)}' · ${Math.round(board.volumeL)}L · ${board.tailStyle ?? "squash"} · ${board.fins ?? "thruster"})`
+                : BOARD_PRESETS[board.shape].tagline}{" "}
+              · <strong>30s</strong> to paddle in &amp; pop up!
             </div>
           </div>
 
@@ -600,7 +645,7 @@ export function CompOverlays({
               const counted = getCountedWaveIndices(p);
               const bestRideM = p.waves.reduce((m, w) => Math.max(m, w.rideDistanceM), 0);
               const totalManeuvers = p.waves.reduce(
-                (sum, w) => sum + w.bottomTurns + w.topSnaps + w.cutbacks + w.floaters,
+                (sum, w) => sum + w.bottomTurns + w.topSnaps + w.cutbacks + w.floaters + (w.airs ?? 0),
                 0,
               );
               return (

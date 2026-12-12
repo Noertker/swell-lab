@@ -15,6 +15,7 @@ interface SharksProps {
   board: BoardConfig;
   proRealism: boolean;
   compUrgency: number; // 0..1 when 30s Comp pop-up clock is under 9s
+  simPaused?: boolean;
   simTimeRef: React.MutableRefObject<number>;
   simStateRef: React.MutableRefObject<SurferSimState>;
 }
@@ -153,6 +154,7 @@ export function Sharks({
   board,
   proRealism,
   compUrgency,
+  simPaused = false,
   simTimeRef,
   simStateRef,
 }: SharksProps) {
@@ -165,13 +167,12 @@ export function Sharks({
 
   const patrol1Root = useRef<Group>(null);
   const patrol1Tail = useRef<Group>(null);
-  const patrol2Root = useRef<Group>(null);
-  const patrol2Tail = useRef<Group>(null);
 
   // Smooth hunter world state so transitions between patrol -> stalk -> lunge -> getaway never teleport
   const hunterPos = useRef({ x: -86, z: 58, yaw: 0, initialized: false });
 
   useFrame(({ clock }, delta) => {
+    if (simPaused) return;
     const dt = Math.min(delta, 0.05);
     const t = clock.elapsedTime;
     const simT = simTimeRef.current;
@@ -184,14 +185,19 @@ export function Sharks({
     }
 
     // ── 1) HUNTER SHARK AI (Patrol -> Stalk Straight-Liner / 30s Timer -> Steal Board!) ──
-    const activeThreat = Math.max(s.sharkThreat, s.phase !== "riding" ? compUrgency : 0);
-    let targetX = s.x + Math.cos(t * 0.28) * 24;
-    let targetZ = s.z + 18 + Math.sin(t * 0.28) * 14;
+    const sharkHasBoard = s.boardStolen && !s.otterStoleBoard;
+    const activeThreat = s.otterStoleBoard
+      ? 0
+      : Math.max(s.sharkThreat, s.phase !== "riding" ? compUrgency : 0);
+    let targetX = s.x + Math.cos(t * 0.24) * 34;
+    let targetZ = s.z + 28 + Math.sin(t * 0.24) * 18;
     let swimSpeed = 5.5;
     let bodySubmerge = 0.22; // dorsal fin slices cleanly above water!
     let pitchRad = 0;
+    let wipeoutTailFreq: number | null = null;
+    let wipeoutJawOpen: number | null = null;
 
-    if (s.boardStolen) {
+    if (sharkHasBoard) {
       // Lunge up at the steal point, clamp board in jaws, and swim triumphantly away offshore!
       const e = s.sharkStealElapsed;
       const escapeAngle = s.sharkStealHeading + Math.PI * 0.78;
@@ -217,14 +223,55 @@ export function Sharks({
         bodySubmerge = 0.04; // high in the water so kids clearly see the surfboard in its mouth!
         pitchRad = Math.sin(e * 6) * 0.08;
       }
-    } else if (s.phase === "wipeout") {
-      // Surfer just fell! Immediately charge straight at the splashing surfer to chomp their board!
-      targetX = s.x;
-      targetZ = s.z;
-      const distGap = Math.hypot(targetX - hunterPos.current.x, targetZ - hunterPos.current.z);
-      swimSpeed = Math.max(36, distGap * 4.5);
-      bodySubmerge = 0.04; // dorsal fin & head skimming high as it charges in!
-      pitchRad = 0.14;
+    } else if (s.phase === "wipeout" && !s.otterStoleBoard) {
+      // Suspenseful 3-Tier Random Shark Behavior on crash wipeouts:
+      //  - Mode 0 (~30%): Curious Outer Circle (9–12m, calm swish, never steals)
+      //  - Mode 1 (~35%): Tense Close Circle / Near-Miss (3.5–5.0m, dorsal high, jaws cracked, peels off!)
+      //  - Mode 2 (~35%): Snatch Board! (circles in aggressively & lunges onto surfer until boardStolen flips)
+      const mode = s.wipeoutSharkMode ?? 0;
+      const totalDur = Math.max(1.4, s.wipeoutDurationSec || 2.4);
+      const peelOut = Math.max(0, Math.min(1, 1 - s.recoveryTimer / 0.72));
+
+      if (mode === 0) {
+        // Tier 0: Curious Outer Circle — loose calm orbit ~9–12m out
+        const radius = 10.5 + Math.sin(t * 0.9) * 1.4;
+        const ang = t * 0.72 + 0.6;
+        targetX = s.x + Math.cos(ang) * radius;
+        targetZ = s.z + Math.sin(ang) * radius;
+        const distGap = Math.hypot(targetX - hunterPos.current.x, targetZ - hunterPos.current.z);
+        swimSpeed = Math.max(8.5, Math.min(18, distGap * 2.2));
+        bodySubmerge = 0.2;
+        pitchRad = 0.02;
+        wipeoutTailFreq = 6.2;
+        wipeoutJawOpen = 0.05;
+      } else if (mode === 1) {
+        // Tier 1: Tense Close Circle / Near-Miss — charges tight (3.5–5.0m), dorsal high, then peels away!
+        const tightRadius = 3.6 + Math.sin(t * 2.1) * 0.65;
+        const radius = tightRadius + peelOut * 7.5;
+        const ang = t * (1.85 - peelOut * 0.6);
+        targetX = s.x + Math.cos(ang) * radius;
+        targetZ = s.z + Math.sin(ang) * radius;
+        const distGap = Math.hypot(targetX - hunterPos.current.x, targetZ - hunterPos.current.z);
+        swimSpeed = Math.max(14, Math.min(28, distGap * 3.4));
+        bodySubmerge = 0.06 + peelOut * 0.14;
+        pitchRad = 0.08 * (1 - peelOut);
+        wipeoutTailFreq = 10.6 - peelOut * 3.4;
+        wipeoutJawOpen = 0.28 * (1 - peelOut) + 0.05 * peelOut;
+      } else {
+        // Tier 2: Snatch Board! — tightens rapidly straight into the fallen surfer to grab the board!
+        const elapsed = Math.max(0, totalDur - s.recoveryTimer);
+        const spiralT = Math.max(0, Math.min(1, 1 - elapsed / 0.58));
+        const spiralR = spiralT * 4.5;
+        const ang = t * 3.1;
+        targetX = s.x + Math.cos(ang) * spiralR;
+        targetZ = s.z + Math.sin(ang) * spiralR;
+        const distGap = Math.hypot(targetX - hunterPos.current.x, targetZ - hunterPos.current.z);
+        swimSpeed = Math.max(36, distGap * 4.8);
+        bodySubmerge = 0.03;
+        pitchRad = 0.16;
+        wipeoutTailFreq = 12.6;
+        wipeoutJawOpen = 0.42;
+      }
     } else if (s.phase === "riding" && s.sharkThreat > 0.02) {
       // Stalk straight up behind the surfer's tail as they straight-line without turning!
       const fwdX = Math.sin(s.headingRad);
@@ -270,22 +317,28 @@ export function Sharks({
       hunterRoot.current.rotation.z = Math.sin(t * 3.2) * 0.08;
     }
     if (hunterTail.current) {
-      const tailFreq = s.boardStolen ? 13 : 5.5 + activeThreat * 6.5;
+      const tailFreq = sharkHasBoard
+        ? 13
+        : wipeoutTailFreq !== null
+          ? wipeoutTailFreq
+          : 5.5 + activeThreat * 6.5;
       hunterTail.current.rotation.y = Math.sin(t * tailFreq) * (0.34 + activeThreat * 0.14);
     }
     if (hunterJaw.current) {
       // Open jaw slightly while closing in, clamp onto board while stealing!
-      hunterJaw.current.rotation.x = s.boardStolen
+      hunterJaw.current.rotation.x = sharkHasBoard
         ? 0.24 + Math.abs(Math.sin(t * 10)) * 0.12
-        : activeThreat > 0.55
-          ? 0.36
-          : 0.05;
+        : wipeoutJawOpen !== null
+          ? wipeoutJawOpen
+          : activeThreat > 0.55
+            ? 0.36
+            : 0.05;
     }
     if (stolenBoardRef.current) {
-      stolenBoardRef.current.visible = s.boardStolen;
+      stolenBoardRef.current.visible = sharkHasBoard;
     }
 
-    // ── 2) Two Ambient Reef Patrol Sharks (always cruising further out in the ocean!) ──
+    // ── 2) Single Distant Outer Reef Patrol Shark (keeps shark sightings special, not crowded!) ──
     const updateAmbient = (
       root: Group | null,
       tail: Group | null,
@@ -311,8 +364,7 @@ export function Sharks({
       }
     };
 
-    updateAmbient(patrol1Root.current, patrol1Tail.current, t * 0.19, 34, 18, s.x - 14, s.z + 32, 1);
-    updateAmbient(patrol2Root.current, patrol2Tail.current, -t * 0.15 + 2.1, 46, 22, s.x + 26, s.z + 44, -1);
+    updateAmbient(patrol1Root.current, patrol1Tail.current, t * 0.15, 52, 26, s.x - 18, s.z + 48, 1);
   });
 
   return (
@@ -329,13 +381,7 @@ export function Sharks({
         rootRef={patrol1Root}
         tailRef={patrol1Tail}
         boardColor={board.color}
-        scale={0.92}
-      />
-      <SharkRig
-        rootRef={patrol2Root}
-        tailRef={patrol2Tail}
-        boardColor={board.color}
-        scale={0.85}
+        scale={0.9}
       />
     </group>
   );

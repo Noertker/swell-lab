@@ -16,7 +16,7 @@ import type {
   WaveScoreBreakdown,
 } from "./sim/types";
 import {
-  BOARD_PRESETS,
+  createBoardFromPreset,
   createInitialSurferState,
   getLineupSpawn,
   getWaveLaunchTime,
@@ -27,9 +27,17 @@ import {
   generateCompTour,
   getPresetById,
 } from "./sim/compTour";
+import {
+  type SavedCustomBoard,
+  deleteCustomBoard,
+  loadCustomBoards,
+  saveCustomBoard,
+} from "./sim/customBoards";
 import { SurfScene } from "./scene/SurfScene";
+import type { ShapingCameraPreset } from "./scene/ShapingRoomScene";
 import { HudOverlay } from "./ui/HudOverlay";
 import { CompOverlays, LiveHeatHud } from "./ui/CompOverlays";
+import { ShapingRoomOverlay } from "./ui/ShapingRoomOverlay";
 
 class WebGPUErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -75,31 +83,33 @@ const DEFAULT_BATHY: BathymetryConfig = {
   barFocus: 0.64,
 };
 
-const DEFAULT_BOARD: BoardConfig = {
-  shape: "fish",
-  volumeL: BOARD_PRESETS.fish.defaultVolumeL,
-  lengthFt: BOARD_PRESETS.fish.defaultLengthFt,
-  rocker: BOARD_PRESETS.fish.defaultRocker,
-  color: BOARD_PRESETS.fish.defaultColor,
-};
+const DEFAULT_BOARD: BoardConfig = createBoardFromPreset("fish");
 
 const DEFAULT_SURFER: SurferStats = {
   strength: 68,
   stamina: 72,
   weightKg: 75,
+  speedBoost: 0.4,
 };
 
-const CAMERA_CYCLE: CameraMode[] = ["downline", "barrel", "pov"];
+const CAMERA_CYCLE: CameraMode[] = ["left", "right", "pov"];
 
 export function App() {
   const [swell, setSwell] = useState<SwellConfig>(DEFAULT_SWELL);
   const [bathy, setBathy] = useState<BathymetryConfig>(DEFAULT_BATHY);
   const [board, setBoard] = useState<BoardConfig>(DEFAULT_BOARD);
+  const [customBoards, setCustomBoards] = useState<SavedCustomBoard[]>(() => loadCustomBoards());
+  const [activeCustomBoardId, setActiveCustomBoardId] = useState<string | null>(null);
   const [surfer, setSurfer] = useState<SurferStats>(DEFAULT_SURFER);
-  const [cameraMode, setCameraMode] = useState<CameraMode>("downline");
-  const [catchDifficulty, setCatchDifficulty] = useState<CatchDifficulty>("intermediate");
+  const [cameraMode, setCameraMode] = useState<CameraMode>("right");
+  const [catchDifficulty, setCatchDifficulty] = useState<CatchDifficulty>("advanced");
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>("high");
   const [showBathyGrid, setShowBathyGrid] = useState(false);
+  const [labPanelsOpen, setLabPanelsOpen] = useState(false);
+  const [shapingCameraPreset, setShapingCameraPreset] = useState<ShapingCameraPreset>("studio");
+  const [shapingCameraResetNonce, setShapingCameraResetNonce] = useState<number>(0);
+  const [shapingBoardFlipped, setShapingBoardFlipped] = useState(false);
+  const [shapingZoom, setShapingZoom] = useState<number>(1.0);
 
   // ── Multiplayer 5-Wave Competition State ──────────────────────────────
   const [gameMode, setGameMode] = useState<GameMode>("comp");
@@ -188,6 +198,8 @@ export function App() {
       s.lipClimbDir = 0;
       s.floaterSec = 0;
       s.pumpPulse = 0;
+      s.pumpPulseTimer = 0;
+      s.pumpPulsePeakAccel = 0;
       s.snapPulse = 0;
       s.pumpBoostMeter = 0;
       s.maneuverTimer = 0;
@@ -199,6 +211,7 @@ export function App() {
       s.duckDiveDepth = 0;
       s.duckDiveCooldown = 0;
       s.airHeightM = 0;
+      s.airWorldY = 0;
       s.airVy = 0;
       s.airSpinRad = 0;
       s.airPitchTweak = 0;
@@ -210,6 +223,13 @@ export function App() {
       s.sharkThreat = 0;
       s.boardStolen = false;
       s.sharkStealElapsed = 0;
+      s.wipeoutSharkMode = 0;
+      s.idleLineupSec = 0;
+      s.otterThreat = 0;
+      s.otterStoleBoard = false;
+      s.otterStealElapsed = 0;
+      s.wipeoutHoldDown = false;
+      s.wipeoutDurationSec = 2.4;
       s.banner = "AT THE PEAK — PADDLE INTO POSITION!";
       s.feedbackNote =
         "Paddle freely anywhere (←/→ steer 360° · ↑ cruise · SPACE burst · D duck dive) · Meet the wave & pop up!";
@@ -240,21 +260,47 @@ export function App() {
   }, []);
 
   const applyBoardPreset = useCallback((shape: BoardShapeId) => {
-    const spec = BOARD_PRESETS[shape];
-    setBoard({
-      shape,
-      volumeL: spec.defaultVolumeL,
-      lengthFt: spec.defaultLengthFt,
-      rocker: spec.defaultRocker,
-      color: spec.defaultColor,
+    setActiveCustomBoardId(null);
+    setBoard(createBoardFromPreset(shape));
+  }, []);
+
+  const handleSaveCustomBoard = useCallback((name: string, boardToSave: BoardConfig) => {
+    setCustomBoards((prev) => {
+      const { list, saved } = saveCustomBoard(prev, name, boardToSave);
+      setActiveCustomBoardId(saved.id);
+      return list;
     });
   }, []);
+
+  const handleDeleteCustomBoard = useCallback((id: string) => {
+    setCustomBoards((prev) => deleteCustomBoard(prev, id));
+    setActiveCustomBoardId((curr) => (curr === id ? null : curr));
+  }, []);
+
+  const handleSelectCustomBoard = useCallback(
+    (saved: SavedCustomBoard) => {
+      setActiveCustomBoardId(saved.id);
+      setBoard({ ...saved.board });
+      setPlayers((prev) =>
+        prev.map((p, idx) =>
+          idx === currentPlayerIdx
+            ? { ...p, boardShape: saved.board.shape, customBoard: { ...saved.board }, customBoardId: saved.id }
+            : p,
+        ),
+      );
+    },
+    [currentPlayerIdx],
+  );
 
   const handleSelectCompBoard = useCallback(
     (shape: BoardShapeId) => {
       applyBoardPreset(shape);
       setPlayers((prev) =>
-        prev.map((p, idx) => (idx === currentPlayerIdx ? { ...p, boardShape: shape } : p)),
+        prev.map((p, idx) =>
+          idx === currentPlayerIdx
+            ? { ...p, boardShape: shape, customBoard: undefined, customBoardId: null }
+            : p,
+        ),
       );
     },
     [applyBoardPreset, currentPlayerIdx],
@@ -266,12 +312,15 @@ export function App() {
       name: (playerNames[idx] || "").trim() || `Surfer ${idx + 1}`,
       color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
       boardShape: board.shape,
+      customBoard: activeCustomBoardId ? { ...board } : undefined,
+      customBoardId: activeCustomBoardId,
       waves: [],
     }));
-  }, [playerCount, playerNames, board.shape]);
+  }, [playerCount, playerNames, board, activeCustomBoardId]);
 
   const handleStartComp = useCallback(() => {
     clearWipeoutSummaryTimer();
+    setLabPanelsOpen(false);
     const roster = buildFreshRoster();
     const tour = generateCompTour();
     const firstBreak = tour[0];
@@ -294,6 +343,7 @@ export function App() {
 
   const handleStartFreeSurf = useCallback(() => {
     clearWipeoutSummaryTimer();
+    setLabPanelsOpen(false);
     setGameMode("free");
     setCompScreen("playing");
     handleResetLineup();
@@ -319,8 +369,13 @@ export function App() {
     }
     const nextPlayerIdx = (currentPlayerIdx + 1) % players.length;
     const nextRound = nextPlayerIdx === 0 ? currentRound + 1 : currentRound;
-    const nextBoardShape = players[nextPlayerIdx]?.boardShape;
-    if (nextBoardShape) applyBoardPreset(nextBoardShape);
+    const nextPlayer = players[nextPlayerIdx];
+    if (nextPlayer?.customBoard) {
+      setBoard({ ...nextPlayer.customBoard });
+      setActiveCustomBoardId(nextPlayer.customBoardId ?? null);
+    } else if (nextPlayer?.boardShape) {
+      applyBoardPreset(nextPlayer.boardShape);
+    }
     const roundBreak = compTour[nextRound - 1];
     if (roundBreak) {
       setActiveSpotId(roundBreak.id);
@@ -366,8 +421,24 @@ export function App() {
 
   const handleOpenMenu = useCallback(() => {
     clearWipeoutSummaryTimer();
+    setLabPanelsOpen(false);
     setCompScreen("menu");
   }, [clearWipeoutSummaryTimer]);
+
+  const handleOpenShapingRoom = useCallback(() => {
+    clearWipeoutSummaryTimer();
+    setLabPanelsOpen(false);
+    setShapingCameraPreset("studio");
+    setShapingCameraResetNonce((n) => n + 1);
+    setShapingBoardFlipped(false);
+    setShapingZoom(1.0);
+    setCompScreen("shaping");
+  }, [clearWipeoutSummaryTimer]);
+
+  const handleSelectShapingCamera = useCallback((preset: ShapingCameraPreset) => {
+    setShapingCameraPreset(preset);
+    setShapingCameraResetNonce((n) => n + 1);
+  }, []);
 
   // Track when player pops up on their wave in Comp Mode (stops the 30s pop-up clock!)
   useEffect(() => {
@@ -377,15 +448,15 @@ export function App() {
   }, [gameMode, compScreen, hudState.phase]);
 
   // Competition Mode 30-second Pop-Up Countdown Timer:
-  // Players get 30s to catch & pop up on their wave; pauses once riding or turn ended!
+  // Players get 30s to catch & pop up on their wave; pauses once riding, paused in Lab Controls, or turn ended!
   useEffect(() => {
-    if (gameMode !== "comp" || compScreen !== "playing") return;
+    if (gameMode !== "comp" || compScreen !== "playing" || labPanelsOpen) return;
     const interval = window.setInterval(() => {
       if (hasPoppedUpThisTurnRef.current || turnEndedRef.current) return;
       setCompPopUpTimeLeft((prev) => Math.max(0, Number((prev - 0.1).toFixed(1))));
     }, 100);
     return () => window.clearInterval(interval);
-  }, [gameMode, compScreen]);
+  }, [gameMode, compScreen, labPanelsOpen]);
 
   // End the Comp turn with a Shark Board-Theft animation if the 30s pop-up timer hits 0!
   useEffect(() => {
@@ -413,7 +484,7 @@ export function App() {
     s.sharkStealZ = s.z;
     s.sharkStealHeading = s.headingRad;
     s.sprayIntensity = 1.0;
-    s.banner = "🦈 TIME'S UP — SHARK STOLE YOUR BOARD!!";
+    s.banner = "🦈 Time's Up!";
     s.feedbackNote = "30s clock expired! A shark snatched your board and swam away with it!";
 
     const expiredWave: WaveScoreBreakdown = {
@@ -537,7 +608,12 @@ export function App() {
         }
         return;
       }
-      if (compScreen !== "playing") return;
+      if (code === "Escape" && labPanelsOpen && !e.repeat) {
+        e.preventDefault();
+        setLabPanelsOpen(false);
+        return;
+      }
+      if (compScreen !== "playing" || labPanelsOpen) return;
 
       if (
         code === "Space" ||
@@ -619,9 +695,21 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [handleResetLineup, compScreen, handleDropInReady, handleAdvanceFromSummary]);
+  }, [handleResetLineup, compScreen, labPanelsOpen, handleDropInReady, handleAdvanceFromSummary]);
 
-  const simPaused = compScreen !== "playing";
+  const simPaused = compScreen !== "playing" || labPanelsOpen;
+
+  // Release any held keys the instant Lab Controls pauses gameplay
+  useEffect(() => {
+    if (simPaused) {
+      const inp = inputRef.current;
+      inp.left = false;
+      inp.right = false;
+      inp.up = false;
+      inp.down = false;
+      inp.spaceDown = false;
+    }
+  }, [simPaused]);
 
   return (
     <div className="app-shell">
@@ -643,6 +731,12 @@ export function App() {
             }
             showBathyGrid={showBathyGrid}
             simPaused={simPaused}
+            shapingMode={compScreen === "shaping"}
+            shapingCameraPreset={shapingCameraPreset}
+            shapingCameraResetNonce={shapingCameraResetNonce}
+            shapingBoardFlipped={shapingBoardFlipped}
+            shapingZoom={shapingZoom}
+            onShapingZoomChange={setShapingZoom}
             simTimeRef={simTimeRef}
             simStateRef={simStateRef}
             inputRef={inputRef}
@@ -651,7 +745,29 @@ export function App() {
         </WebGPUErrorBoundary>
       </div>
 
-      {compScreen !== "menu" && compScreen !== "podium" && (
+      {compScreen === "shaping" && (
+        <ShapingRoomOverlay
+          board={board}
+          setBoard={setBoard}
+          customBoards={customBoards}
+          activeCustomBoardId={activeCustomBoardId}
+          onSaveCustomBoard={handleSaveCustomBoard}
+          onSelectCustomBoard={handleSelectCustomBoard}
+          onDeleteCustomBoard={handleDeleteCustomBoard}
+          onClearActiveCustomBoard={() => setActiveCustomBoardId(null)}
+          surfer={surfer}
+          cameraPreset={shapingCameraPreset}
+          setCameraPreset={handleSelectShapingCamera}
+          flipped={shapingBoardFlipped}
+          setFlipped={setShapingBoardFlipped}
+          zoom={shapingZoom}
+          setZoom={setShapingZoom}
+          onBackToMenu={handleOpenMenu}
+          onSurfThisBoard={handleStartFreeSurf}
+        />
+      )}
+
+      {compScreen !== "menu" && compScreen !== "shaping" && compScreen !== "podium" && (
         <HudOverlay
           swell={swell}
           setSwell={setSwell}
@@ -659,6 +775,10 @@ export function App() {
           setBathy={setBathy}
           board={board}
           setBoard={setBoard}
+          customBoards={customBoards}
+          activeCustomBoardId={activeCustomBoardId}
+          onSelectCustomBoard={handleSelectCustomBoard}
+          onClearActiveCustomBoard={() => setActiveCustomBoardId(null)}
           surfer={surfer}
           setSurfer={setSurfer}
           cameraMode={cameraMode}
@@ -676,7 +796,9 @@ export function App() {
           onSelectSpotPreset={handleSelectSpotPreset}
           activeSpotId={activeSpotId}
           onOpenMenu={handleOpenMenu}
-          defaultPanelsOpen={gameMode === "free"}
+          onOpenShapingRoom={handleOpenShapingRoom}
+          panelsOpen={labPanelsOpen}
+          setPanelsOpen={setLabPanelsOpen}
         />
       )}
 
@@ -711,13 +833,17 @@ export function App() {
         bathy={bathy}
         setBathy={setBathy}
         board={board}
+        customBoards={customBoards}
+        activeCustomBoardId={activeCustomBoardId}
         onSelectBoardShape={handleSelectCompBoard}
+        onSelectCustomBoard={handleSelectCustomBoard}
         catchDifficulty={catchDifficulty}
         setCatchDifficulty={setCatchDifficulty}
         graphicsQuality={graphicsQuality}
         setGraphicsQuality={setGraphicsQuality}
         onStartComp={handleStartComp}
         onStartFreeSurf={handleStartFreeSurf}
+        onOpenShapingRoom={handleOpenShapingRoom}
         onDropInReady={handleDropInReady}
         onAdvanceFromSummary={handleAdvanceFromSummary}
         onRematch={handleRematch}

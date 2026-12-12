@@ -4,7 +4,15 @@ export type OceanPreset = "tropical" | "golden" | "glass" | "storm";
 
 export type BoardShapeId = "shortboard" | "fish" | "midlength" | "longboard" | "gun";
 
-export type CameraMode = "downline" | "barrel" | "pov";
+export type BoardTailStyle = "squash" | "swallow" | "round" | "pin";
+
+export type BoardFinSetup = "thruster" | "twin" | "quad" | "single";
+
+export type BoardBottomContour = "flat" | "single" | "double" | "vee";
+
+export type BoardRailProfile = "soft" | "medium" | "pinched";
+
+export type CameraMode = "left" | "right" | "pov";
 
 export type CatchDifficulty = "easy" | "intermediate" | "advanced";
 
@@ -12,7 +20,7 @@ export type GraphicsQuality = "low" | "med" | "high";
 
 export type GameMode = "comp" | "free";
 
-export type CompScreen = "menu" | "ready" | "playing" | "wave_summary" | "podium";
+export type CompScreen = "menu" | "shaping" | "ready" | "playing" | "wave_summary" | "podium";
 
 export interface WaveScoreBreakdown {
   waveNumber: number;
@@ -44,6 +52,8 @@ export interface CompPlayer {
   name: string;
   color: string;
   boardShape?: BoardShapeId;
+  customBoard?: BoardConfig;
+  customBoardId?: string | null;
   waves: WaveScoreBreakdown[];
 }
 
@@ -84,14 +94,80 @@ export interface BathymetryConfig {
 
 export interface BoardConfig {
   shape: BoardShapeId;
-  /** Board volume in liters (22 - 86) */
+  /** Board volume in liters (20 - 92) */
   volumeL: number;
-  /** Board length in feet (5.4 - 9.6) */
+  /** Board length in feet (5.0 - 9.8) */
   lengthFt: number;
-  /** Rocker profile 0 (flat fast glide) to 1 (high steep-drop rocker) */
+  /** Board width in inches (17.5 - 23.5) */
+  widthIn?: number;
+  /** Board center thickness in inches (2.0 - 3.4) */
+  thicknessIn?: number;
+  /** Combined rocker profile 0 (flat fast glide) to 1 (high steep-drop rocker) */
   rocker: number;
+  /** Nose / entry rocker (0.10 - 1.00) */
+  noseRocker?: number;
+  /** Tail / exit rocker (0.10 - 1.00) */
+  tailRocker?: number;
+  /** Nose outline fullness (0.30 - 0.98) */
+  noseWidth?: number;
+  /** Tail outline fullness (0.28 - 0.90) */
+  tailWidth?: number;
+  /** Tail outline cut */
+  tailStyle?: BoardTailStyle;
+  /** Bottom hull contour */
+  bottomContour?: BoardBottomContour;
+  /** Rail foil fullness */
+  railProfile?: BoardRailProfile;
+  /** Fin configuration */
+  fins?: BoardFinSetup;
   /** Deck color hex */
   color: string;
+  /** Optional rail / resin tint accent hex */
+  railColor?: string;
+}
+
+export interface BoardPerformanceProfile {
+  /** Normalized 0..100 ratings for the Shaping Room HUD */
+  paddleGlideScore: number;
+  planingAccelScore: number;
+  topSpeedScore: number;
+  turnAgilityScore: number;
+  steepHoldScore: number;
+  airPopScore: number;
+  /** Derived hydrodynamic parameters used directly by the physics engine */
+  lengthFt: number;
+  widthIn: number;
+  thicknessIn: number;
+  volumeL: number;
+  noseRocker: number;
+  tailRocker: number;
+  noseWidth: number;
+  tailWidth: number;
+  tailStyle: BoardTailStyle;
+  bottomContour: BoardBottomContour;
+  railProfile: BoardRailProfile;
+  fins: BoardFinSetup;
+  /** Speed (m/s) where hull transitions from displacement into full planing */
+  vPlaneMs: number;
+  /** High-speed planing drag index (lower = faster top speed on steep faces) */
+  ridingDragIndex: number;
+  /** Rotational swing inertia multiplier (~0.75 compact shortboard .. ~2.6 longboard) */
+  swingInertia: number;
+  /** Turning arc tightening multiplier from tail rocker & contour */
+  rockerTurnBoost: number;
+  /** Ease of sinking/engaging rails into steep wave walls */
+  railBiteEase: number;
+  /** Lateral fin + tail restoring hold coefficient */
+  finHoldCoeff: number;
+  /** High-speed steep-wall hold rating (0.6..1.4) */
+  steepWallHold: number;
+  /** Lip-air vertical pop multiplier */
+  airPopMult: number;
+  /** Mid-air rotational agility multiplier */
+  airSpinMult: number;
+  /** Qualitative summary for the shaper bay */
+  bestConditions: string;
+  shaperNote: string;
 }
 
 export interface SurferStats {
@@ -101,6 +177,8 @@ export interface SurferStats {
   stamina: number;
   /** Surfer body mass in kg (50 - 105) */
   weightKg: number;
+  /** Single unified surfer speed boost: 0 = Pure Pocket, 0.35 = Crisp Default, 1.0 = Propelled Jet Surf */
+  speedBoost?: number;
 }
 
 export interface WaveClassification {
@@ -248,6 +326,10 @@ export interface SurferSimState {
   bestScore: number;
   wavesCaught: number;
   recoveryTimer: number;
+  /** True during a Free Surf lip/barrel hold-down wash-back tumble (no shark reset!) */
+  wipeoutHoldDown: boolean;
+  /** Total duration (s) of the current wipeout / hold-down for smooth tumble & surfacing */
+  wipeoutDurationSec: number;
   banner: string;
   feedbackNote: string;
   sprayIntensity: number;
@@ -287,8 +369,13 @@ export interface SurferSimState {
   lastDuckDiveTriggerCount: number;
   /** Height (meters) above the wave surface during a Lip Air */
   airHeightM: number;
+  /** World-space Y elevation (meters) during a Lip Air for true parabolic gravity over troughs */
+  airWorldY: number;
   /** Vertical velocity (m/s) during a Lip Air */
   airVy: number;
+  /** Smooth pumping thrust pulse state (replaces instantaneous single-frame velocity jumps) */
+  pumpPulseTimer: number;
+  pumpPulsePeakAccel: number;
   /** Current mid-air spin angle (radians) controlled live with ←/→ arrow keys */
   airSpinRad: number;
   airPitchTweak: number;
@@ -310,12 +397,25 @@ export interface SurferSimState {
   sharkThreat: number;
   /** True while a shark has snatched the surfer's surfboard and is swimming away with it! */
   boardStolen: boolean;
+  /** Random wipeout shark tier: 0 = curious outer circle (~30%), 1 = tense close near-miss (~35%), 2 = snatch board (~35%) */
+  wipeoutSharkMode: 0 | 1 | 2;
   /** Elapsed seconds since the shark snatched the board (drives lunge & getaway animation) */
   sharkStealElapsed: number;
   /** World position & heading where the shark snatched the board */
   sharkStealX: number;
   sharkStealZ: number;
   sharkStealHeading: number;
+  /** Seconds spent sitting still / idle in the lineup (attracts Santa Cruz Sea Otter 841!) */
+  idleLineupSec: number;
+  /** 0..1 sea otter curiosity/approach level while sitting idle (1 = climbs onto & steals your board!) */
+  otterThreat: number;
+  /** True while Santa Cruz Sea Otter 841 has climbed onto & stolen your surfboard! */
+  otterStoleBoard: boolean;
+  /** Elapsed seconds since Otter 841 stole the board */
+  otterStealElapsed: number;
+  /** World position where Otter 841 stole the board */
+  otterStealX: number;
+  otterStealZ: number;
   /** Incremented whenever a wave ride ends or wipes out so Comp Mode captures the exact breakdown */
   lastCompletedWaveId: number;
   lastCompletedWave: WaveScoreBreakdown | null;

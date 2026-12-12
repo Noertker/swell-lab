@@ -1,19 +1,14 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
-  BufferGeometry,
-  Color,
-  ExtrudeGeometry,
-  Float32BufferAttribute,
   Group,
   InstancedMesh,
   Matrix4,
   Quaternion,
-  Shape,
   Vector3,
 } from "three/webgpu";
 import type { BoardConfig, SurferSimState } from "../sim/types";
-import { BOARD_PRESETS } from "../sim/surfPhysics";
+import { SurfboardMesh } from "./boardGeometry";
 
 interface SurferAndBoardProps {
   board: BoardConfig;
@@ -23,165 +18,6 @@ interface SurferAndBoardProps {
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
-}
-
-/**
- * Builds a realistic lofted 3D surfboard BufferGeometry from BoardConfig:
- * - True plan-shape outline (Shortboard squash, Fish swallow tail, Longboard nose, Gun pin)
- * - Volume-driven foil thickness & width
- * - Visible nose & tail rocker curve!
- * Board local orientation: Nose points toward -Z (forward toward shore), Tail toward +Z.
- */
-function buildSurfboardGeometry(board: BoardConfig): BufferGeometry {
-  const spec = BOARD_PRESETS[board.shape];
-  const lengthM = board.lengthFt * 0.3048 * 1.18;
-  const volNorm = Math.max(0.72, Math.min(1.55, Math.pow(board.volumeL / 38, 0.32)));
-  const maxHalfWidth = (0.24 + spec.noseWidth * 0.08) * volNorm;
-  const maxThick = 0.032 + (board.volumeL / 80) * 0.036;
-
-  const segZ = 30;
-  const segX = 12;
-
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-
-  const baseColor = new Color(board.color);
-  const railColor = baseColor.clone().multiplyScalar(0.84);
-  const stringerColor = new Color("#5a3b22");
-
-  const getHalfWidth = (t: number): number => {
-    const sinProfile = Math.pow(Math.sin(t * Math.PI), 0.56);
-    const noseBoost = t > 0.5 ? Math.pow((t - 0.5) * 2, 1.35) * (spec.noseWidth - 0.5) * 0.52 : 0;
-    const tailBoost = t < 0.5 ? Math.pow((0.5 - t) * 2, 1.4) * (spec.tailWidth - 0.5) * 0.48 : 0;
-    let w = maxHalfWidth * Math.max(0.03, sinProfile + noseBoost + tailBoost);
-    if (t > 0.96) w *= Math.max(0.02, (1 - t) / 0.04);
-    if (t < 0.05) {
-      if (spec.tailStyle === "pin") w *= Math.max(0.03, t / 0.05);
-      else if (spec.tailStyle === "squash") w *= 0.62 + 0.38 * (t / 0.05);
-      else if (spec.tailStyle === "swallow") w *= 0.72 + 0.28 * (t / 0.05);
-      else w *= Math.max(0.22, Math.sqrt(t / 0.05));
-    }
-    return Math.max(0.008, w);
-  };
-
-  const getRockerY = (t: number): number => {
-    const noseLift = Math.pow(Math.max(0, (t - 0.45) / 0.55), 2.3) * (0.045 + board.rocker * 0.16);
-    const tailLift = Math.pow(Math.max(0, (0.35 - t) / 0.35), 2.1) * (0.02 + board.rocker * 0.065);
-    return noseLift + tailLift;
-  };
-
-  const ringVerts = segX * 2;
-  for (let iz = 0; iz <= segZ; iz++) {
-    const t = iz / segZ;
-    const z = (0.5 - t) * lengthM;
-    const hw = getHalfWidth(t);
-    const rockerY = getRockerY(t);
-    const thickAtZ = maxThick * Math.pow(Math.sin(Math.max(0.02, Math.min(0.98, t)) * Math.PI), 0.45);
-
-    for (let ir = 0; ir < ringVerts; ir++) {
-      const theta = (ir / ringVerts) * Math.PI * 2;
-      const cosT = Math.cos(theta);
-      const sinT = Math.sin(theta);
-
-      const x = cosT * hw;
-      let zLocal = z;
-      if (spec.tailStyle === "swallow" && t < 0.14) {
-        const notchDepth = (1 - t / 0.14) * (1 - Math.abs(cosT)) * lengthM * 0.085;
-        zLocal -= notchDepth;
-      }
-
-      const isTop = sinT >= 0;
-      const yOffset = isTop
-        ? Math.pow(sinT, 0.72) * thickAtZ * 0.68
-        : -Math.pow(-sinT, 0.85) * thickAtZ * 0.38;
-
-      positions.push(x, rockerY + yOffset, zLocal);
-
-      const isStringer = Math.abs(cosT) < 0.09 && isTop && t > 0.04 && t < 0.96;
-      const isRail = Math.abs(sinT) < 0.32;
-      const col = isStringer ? stringerColor : isRail ? railColor : baseColor;
-      colors.push(col.r, col.g, col.b);
-    }
-  }
-
-  for (let iz = 0; iz < segZ; iz++) {
-    for (let ir = 0; ir < ringVerts; ir++) {
-      const nextIr = (ir + 1) % ringVerts;
-      const a = iz * ringVerts + ir;
-      const b = iz * ringVerts + nextIr;
-      const c = (iz + 1) * ringVerts + ir;
-      const d = (iz + 1) * ringVerts + nextIr;
-      indices.push(a, c, b);
-      indices.push(b, c, d);
-    }
-  }
-
-  const geom = new BufferGeometry();
-  geom.setAttribute("position", new Float32BufferAttribute(positions, 3));
-  geom.setAttribute("color", new Float32BufferAttribute(colors, 3));
-  geom.setIndex(indices);
-  geom.computeVertexNormals();
-  return geom;
-}
-
-/**
- * Builds a sleek, swept-back curved dolphin / keel surfboard fin using Shape + ExtrudeGeometry.
- * Oriented in board local space: base along Z (front at -Z, trailing rake toward +Z), blade pointing down (-Y).
- */
-function buildSurfFinGeometry(
-  baseLen: number,
-  depth: number,
-  thickness: number,
-  style: "dolphin" | "keel" | "single",
-): BufferGeometry {
-  const shape = new Shape();
-  // Shape XY lies in world ZY after rotateY(-PI/2):
-  //   shape +X -> board +Z (aft/tail), shape +Y -> board +Y (up into board hull, blade goes -Y)
-  const frontX = -baseLen * 0.5;
-  const backX = baseLen * 0.5;
-  const tipX =
-    style === "keel"
-      ? backX + baseLen * 0.24
-      : style === "single"
-        ? backX + baseLen * 0.36
-        : backX + baseLen * 0.3;
-  const tipY = -depth;
-
-  shape.moveTo(frontX, 0.015);
-  // Swept curved leading edge down to the raked fin tip
-  shape.bezierCurveTo(
-    frontX + baseLen * (style === "keel" ? 0.36 : 0.28),
-    -depth * (style === "keel" ? 0.62 : 0.44),
-    tipX - baseLen * (style === "keel" ? 0.26 : 0.34),
-    tipY * 0.94,
-    tipX,
-    tipY,
-  );
-  // Concave swept trailing edge curving smoothly back up to the rear base
-  shape.bezierCurveTo(
-    tipX - baseLen * (style === "keel" ? 0.02 : 0.14),
-    tipY * 0.54,
-    backX - baseLen * (style === "keel" ? 0.04 : 0.18),
-    -depth * 0.28,
-    backX,
-    0.015,
-  );
-  shape.closePath();
-
-  const extrude = new ExtrudeGeometry(shape, {
-    depth: thickness,
-    bevelEnabled: true,
-    bevelThickness: thickness * 0.45,
-    bevelSize: Math.min(0.008, thickness * 0.7),
-    bevelSegments: 2,
-    curveSegments: 14,
-  });
-  // Center thickness around Z=0, then rotate so shape +X -> board +Z (tail) and thickness -> board X
-  extrude.translate(0, 0, -thickness * 0.5);
-  extrude.rotateY(-Math.PI / 2);
-  extrude.computeVertexNormals();
-  return extrude;
 }
 
 interface SprayParticle {
@@ -228,24 +64,7 @@ export function SurferAndBoard({
   const leftStrokePhaseRef = useRef(0);
   const rightStrokePhaseRef = useRef(0);
 
-  const spec = BOARD_PRESETS[board.shape];
   const boardLengthM = board.lengthFt * 0.3048 * 1.18;
-
-  const boardGeom = useMemo(() => buildSurfboardGeometry(board), [board]);
-  const singleFinGeom = useMemo(() => buildSurfFinGeometry(0.24, 0.25, 0.012, "single"), []);
-  const keelFinGeom = useMemo(() => buildSurfFinGeometry(0.25, 0.16, 0.01, "keel"), []);
-  const thrusterCenterGeom = useMemo(() => buildSurfFinGeometry(0.16, 0.17, 0.009, "dolphin"), []);
-  const thrusterSideGeom = useMemo(() => buildSurfFinGeometry(0.15, 0.16, 0.009, "dolphin"), []);
-
-  useEffect(() => () => boardGeom.dispose(), [boardGeom]);
-  useEffect(() => {
-    return () => {
-      singleFinGeom.dispose();
-      keelFinGeom.dispose();
-      thrusterCenterGeom.dispose();
-      thrusterSideGeom.dispose();
-    };
-  }, [singleFinGeom, keelFinGeom, thrusterCenterGeom, thrusterSideGeom]);
 
   const particles = useRef<SprayParticle[]>(
     Array.from({ length: SPRAY_COUNT }, () => ({
@@ -271,8 +90,14 @@ export function SurferAndBoard({
     const s = simStateRef.current;
 
     const isWipeout = s.phase === "wipeout";
-    const wipeProg = isWipeout ? Math.min(1, Math.max(0, 1 - s.recoveryTimer / 2.0)) : 0;
-    // Tumble cleanly on impact (0 -> 0.65), then smoothly right the board & bob back onto deck (0.65 -> 1.0)!
+    const isHoldDown = isWipeout && s.wipeoutHoldDown;
+    const totalWipeDur = Math.max(1.2, s.wipeoutDurationSec || 2.4);
+    const wipeElapsed = isWipeout ? Math.max(0, totalWipeDur - s.recoveryTimer) : 0;
+    const wipeProg = isWipeout ? Math.min(1, Math.max(0, wipeElapsed / totalWipeDur)) : 0;
+    // Standard wipeout settles in final 35%; hold-down tumbles continuously while submerged, then rights in last 0.85s!
+    const holdDownFade = isHoldDown
+      ? Math.min(1, Math.max(0, s.recoveryTimer / 0.85)) * Math.min(1, wipeElapsed / 0.25)
+      : 0;
     const wipeSettle = wipeProg < 0.65 ? wipeProg / 0.65 : Math.max(0, 1 - (wipeProg - 0.65) / 0.35);
 
     const airBlend = Math.min(1, Math.max(0, s.airHeightM / 0.45)) * (1 - (isWipeout ? 1 : 0));
@@ -283,12 +108,28 @@ export function SurferAndBoard({
       boardGroupRef.current.visible = !s.boardStolen;
     }
 
+    // Turtle Roll (>46L boards): smoothly flip board + surfer 180° upside-down so fins point skyward!
+    const turtleRollRad =
+      !isWipeout && board.volumeL > 46 && s.duckDiveDepth > 0.02
+        ? Math.min(1, s.duckDiveDepth / 0.45) * (1 - s.standBlend) * Math.PI
+        : 0;
+
     if (rootRef.current) {
       rootRef.current.position.set(s.x, s.y, s.z);
       rootRef.current.rotation.order = "YXZ";
-      rootRef.current.rotation.y = -s.headingRad + s.airSpinRad + s.revertSpinRad;
-      rootRef.current.rotation.x = s.pitchRad + airTweakPitch + wipeSettle * 1.45;
-      rootRef.current.rotation.z = -s.rollRad - airTweakRoll + wipeSettle * 3.1;
+      if (isHoldDown) {
+        // Multi-axis washing-machine board tumble underwater, smoothly righting as you surface!
+        rootRef.current.rotation.y =
+          -s.headingRad + Math.sin(wipeElapsed * 2.9) * 1.35 * holdDownFade;
+        rootRef.current.rotation.x =
+          s.pitchRad + Math.sin(wipeElapsed * 4.8) * 1.95 * holdDownFade;
+        rootRef.current.rotation.z =
+          -s.rollRad + Math.cos(wipeElapsed * 5.6) * 2.85 * holdDownFade;
+      } else {
+        rootRef.current.rotation.y = -s.headingRad + s.airSpinRad + s.revertSpinRad;
+        rootRef.current.rotation.x = s.pitchRad + airTweakPitch + wipeSettle * 1.45;
+        rootRef.current.rotation.z = -s.rollRad - airTweakRoll + wipeSettle * 3.1 + turtleRollRad;
+      }
     }
 
     // ── Natural 2-Segment Articulated Surfer Animation ─────────────────────
@@ -331,7 +172,19 @@ export function SurferAndBoard({
     const standRigZ = boardLengthM * 0.32 - 0.27;
     if (surferRigRef.current) {
       surferRigRef.current.visible = !hideSurferBody;
-      if (isWipeout) {
+      if (isHoldDown) {
+        // Tumbling underwater tethered near the board by the leash, then climbing smoothly back onto deck!
+        surferRigRef.current.position.set(
+          Math.sin(wipeElapsed * 3.8) * 1.15 * holdDownFade,
+          0.04 + Math.cos(wipeElapsed * 4.6) * 0.42 * holdDownFade - 0.22 * holdDownFade,
+          lerp(0.06, standRigZ, smoothSb) + Math.cos(wipeElapsed * 3.1) * 0.85 * holdDownFade,
+        );
+        surferRigRef.current.rotation.set(
+          Math.sin(wipeElapsed * 5.8) * 2.9 * holdDownFade,
+          lerp(0, -1.18, smoothSb) + Math.cos(wipeElapsed * 4.2) * 2.4 * holdDownFade,
+          Math.sin(wipeElapsed * 6.4) * 2.7 * holdDownFade,
+        );
+      } else if (isWipeout) {
         // Knocked off the board into the whitewater, then smoothly bobs back onto the deck!
         surferRigRef.current.position.set(
           wipeSettle * 1.05,
@@ -562,62 +415,7 @@ export function SurferAndBoard({
       <group ref={rootRef}>
         {/* Surfboard + Traction Pad + Fins (hidden when a shark steals your board!) */}
         <group ref={boardGroupRef}>
-          {/* Procedurally Sculpted 3D Surfboard */}
-          <mesh key={boardGeom.uuid} geometry={boardGeom} castShadow receiveShadow>
-            <meshStandardMaterial vertexColors roughness={0.22} metalness={0.08} />
-          </mesh>
-
-          {/* Tail Traction Pad */}
-          <mesh position={[0, 0.068, boardLengthM * 0.32]} rotation={[0.04, 0, 0]}>
-            <boxGeometry args={[0.26, 0.012, 0.36]} />
-            <meshStandardMaterial color="#18181b" roughness={0.95} />
-          </mesh>
-
-          {/* Sculpted Swept Surfboard Fins (Dolphin Thruster / Retro Twin Keel / Classic Single Fin) */}
-          {spec.fins === "single" && (
-            <mesh position={[0, 0.01, boardLengthM * 0.36]} geometry={singleFinGeom}>
-              <meshStandardMaterial color="#0f172a" roughness={0.28} metalness={0.1} />
-            </mesh>
-          )}
-          {spec.fins === "twin" && (
-            <>
-              <mesh
-                position={[-0.16, 0.01, boardLengthM * 0.33]}
-                rotation={[0, 0.07, 0.12]}
-                geometry={keelFinGeom}
-              >
-                <meshStandardMaterial color="#1e293b" roughness={0.28} metalness={0.1} />
-              </mesh>
-              <mesh
-                position={[0.16, 0.01, boardLengthM * 0.33]}
-                rotation={[0, -0.07, -0.12]}
-                geometry={keelFinGeom}
-              >
-                <meshStandardMaterial color="#1e293b" roughness={0.28} metalness={0.1} />
-              </mesh>
-            </>
-          )}
-          {spec.fins === "thruster" && (
-            <>
-              <mesh position={[0, 0.01, boardLengthM * 0.4]} geometry={thrusterCenterGeom}>
-                <meshStandardMaterial color="#0f172a" roughness={0.28} metalness={0.1} />
-              </mesh>
-              <mesh
-                position={[-0.13, 0.01, boardLengthM * 0.31]}
-                rotation={[0, 0.08, 0.13]}
-                geometry={thrusterSideGeom}
-              >
-                <meshStandardMaterial color="#0f172a" roughness={0.28} metalness={0.1} />
-              </mesh>
-              <mesh
-                position={[0.13, 0.01, boardLengthM * 0.31]}
-                rotation={[0, -0.08, -0.13]}
-                geometry={thrusterSideGeom}
-              >
-                <meshStandardMaterial color="#0f172a" roughness={0.28} metalness={0.1} />
-              </mesh>
-            </>
-          )}
+          <SurfboardMesh board={board} />
         </group>
 
         {/* Articulated 2-Segment 3D Surfer (hidden in First-Person POV so head never clips lens!) */}

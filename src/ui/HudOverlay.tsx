@@ -13,8 +13,14 @@ import type {
   SwellConfig,
 } from "../sim/types";
 import { classifyWave } from "../sim/waveField";
-import { BOARD_PRESETS, calculatePaddleMetrics } from "../sim/surfPhysics";
+import {
+  BOARD_PRESETS,
+  calculatePaddleMetrics,
+  createBoardFromPreset,
+  resolveBoardConfig,
+} from "../sim/surfPhysics";
 import { SURF_BREAK_PRESETS, formatWindLabel } from "../sim/compTour";
+import type { SavedCustomBoard } from "../sim/customBoards";
 import { LineupRadar } from "./LineupRadar";
 
 interface HudOverlayProps {
@@ -24,6 +30,10 @@ interface HudOverlayProps {
   setBathy: React.Dispatch<React.SetStateAction<BathymetryConfig>>;
   board: BoardConfig;
   setBoard: React.Dispatch<React.SetStateAction<BoardConfig>>;
+  customBoards: SavedCustomBoard[];
+  activeCustomBoardId: string | null;
+  onSelectCustomBoard: (saved: SavedCustomBoard) => void;
+  onClearActiveCustomBoard: () => void;
   surfer: SurferStats;
   setSurfer: React.Dispatch<React.SetStateAction<SurferStats>>;
   cameraMode: CameraMode;
@@ -41,7 +51,9 @@ interface HudOverlayProps {
   onSelectSpotPreset: (presetId: string) => void;
   activeSpotId: string;
   onOpenMenu: () => void;
-  defaultPanelsOpen?: boolean;
+  onOpenShapingRoom?: () => void;
+  panelsOpen: boolean;
+  setPanelsOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
 const BATHY_OPTIONS: { id: BathymetryShape; label: string }[] = [
@@ -77,6 +89,10 @@ export function HudOverlay({
   setBathy,
   board,
   setBoard,
+  customBoards,
+  activeCustomBoardId,
+  onSelectCustomBoard,
+  onClearActiveCustomBoard,
   surfer,
   setSurfer,
   cameraMode,
@@ -94,9 +110,10 @@ export function HudOverlay({
   onSelectSpotPreset,
   activeSpotId,
   onOpenMenu,
-  defaultPanelsOpen = true,
+  onOpenShapingRoom,
+  panelsOpen,
+  setPanelsOpen,
 }: HudOverlayProps) {
-  const [panelsOpen, setPanelsOpen] = useState(defaultPanelsOpen);
   const [leftTab, setLeftTab] = useState<"swell" | "bathy">("swell");
   const [rightTab, setRightTab] = useState<"board" | "surfer">("board");
 
@@ -107,14 +124,8 @@ export function HudOverlay({
   );
 
   const selectBoard = (id: BoardShapeId) => {
-    const p = BOARD_PRESETS[id];
-    setBoard({
-      shape: id,
-      volumeL: p.defaultVolumeL,
-      lengthFt: p.defaultLengthFt,
-      rocker: p.defaultRocker,
-      color: p.defaultColor,
-    });
+    onClearActiveCustomBoard();
+    setBoard(createBoardFromPreset(id));
   };
 
   const displayAngleDeg = Math.round((hudState.headingRad * 180) / Math.PI);
@@ -125,31 +136,41 @@ export function HudOverlay({
         ? `+${displayAngleDeg}° Right`
         : `${displayAngleDeg}° Left`;
 
-  const bannerClass =
-    hudState.phase === "popup_ready"
-      ? "action-banner banner-popup"
-      : hudState.phase === "riding"
-        ? "action-banner banner-riding"
-        : hudState.phase === "wipeout" || hudState.phase === "missed"
-          ? "action-banner banner-warn"
-          : hudState.isBursting
-            ? "action-banner banner-burst"
-            : "action-banner";
-
   const maxSpeedRef = Math.max(waveClass.waveSpeedPeakMs, paddle.burstSpeedMs, 5.5);
 
-  // Essential alerts remain visible even when Lab Panels are hidden (wipeout cause, missed wave,
-  // pop-up ready, shark warning, and scored maneuvers); ambient coaching chatter hides cleanly!
-  const isEssentialBanner =
+  const isWarnAlert =
     hudState.phase === "wipeout" ||
     hudState.phase === "missed" ||
-    hudState.phase === "popup_ready" ||
     hudState.sharkThreat > 0.12 ||
-    (hudState.maneuverTimer > 0 && Boolean(hudState.maneuverBanner));
+    (hudState.otterThreat ?? 0) > 0.12;
+  const isManeuverAlert = hudState.maneuverTimer > 0 && Boolean(hudState.maneuverBanner);
+  const isSpecialAction =
+    hudState.phase === "popup_ready" ||
+    hudState.inBarrel ||
+    hudState.duckDiveTimer > 0 ||
+    hudState.stallBlend > 0.25;
+
+  const waveStatusLabel = panelsOpen
+    ? "⏸ Paused — Lab Controls"
+    : isWarnAlert || isManeuverAlert || isSpecialAction
+      ? hudState.banner
+      : hudState.phase === "riding"
+        ? hudState.pumpBoostMeter > 0.25
+          ? "⚡ Pump Drive"
+          : "Wave Power"
+        : "Wave Lift / Catch";
+
+  const waveStatusTone = isWarnAlert
+    ? "gauge-msg-warn"
+    : isManeuverAlert
+      ? "gauge-msg-score"
+      : hudState.phase === "popup_ready" || hudState.inBarrel
+        ? "gauge-msg-hot"
+        : "";
 
   return (
     <div className="hud-root">
-      {/* ── Top Bar ───────────────────────────────────────────────────── */}
+      {/* ── Top Bar (Clean & Unobstructed — All Alerts & Points Live in Bottom Wave Bar) ── */}
       <div className="hud-top">
         <div className="brand-pill">
           <div className="brand-dot" />
@@ -158,13 +179,6 @@ export function HudOverlay({
             <div className="brand-sub">ThreeGPU WebGPU Surf Simulator</div>
           </div>
         </div>
-
-        {(panelsOpen || isEssentialBanner) && (
-          <div className="banner-stack">
-            <div className={bannerClass}>{hudState.banner}</div>
-            {panelsOpen && <div className="feedback-pill">{hudState.feedbackNote}</div>}
-          </div>
-        )}
 
         <div className="top-actions">
           {panelsOpen && (
@@ -206,11 +220,11 @@ export function HudOverlay({
             ))}
           </div>
 
-          <div className="seg-group" role="group" aria-label="Graphics quality">
+          <div className="seg-group seg-group-lean" role="group" aria-label="Graphics quality">
+            <span className="seg-label">GFX</span>
             {(
               [
                 { id: "low", label: "Low" },
-                { id: "med", label: "Med" },
                 { id: "high", label: "High" },
               ] as { id: GraphicsQuality; label: string }[]
             ).map((q) => (
@@ -221,40 +235,45 @@ export function HudOverlay({
                 className={`seg-btn ${graphicsQuality === q.id ? "active" : ""}`}
                 onClick={() => setGraphicsQuality(q.id)}
               >
-                {q.id === "low" ? "GFX Low" : q.label}
+                {q.label}
               </button>
             ))}
           </div>
 
-          <div className="seg-group" role="group" aria-label="Camera mode">
-            {(["downline", "barrel", "pov"] as CameraMode[]).map((mode) => (
+          <div className="seg-group seg-group-lean" role="group" aria-label="Camera mode">
+            {(["left", "right", "pov"] as CameraMode[]).map((mode) => (
               <button
                 key={mode}
                 type="button"
                 className={`seg-btn ${cameraMode === mode ? "active" : ""}`}
                 onClick={() => setCameraMode(mode)}
               >
-                {mode === "barrel"
-                  ? "Barrel"
-                  : mode === "downline"
-                    ? "Down the Line"
-                    : "Surfer POV"}
+                {mode === "left" ? "Left" : mode === "right" ? "Right" : "POV"}
               </button>
             ))}
+            <span className="seg-note" title="Press C to cycle camera views">
+              Toggle: C
+            </span>
           </div>
 
-          <button type="button" className="icon-btn" onClick={onResetLineup}>
-            Reset to Peak [R]
-          </button>
           <button type="button" className="icon-btn" onClick={onOpenMenu}>
             🏆 Menu
           </button>
           <button
             type="button"
-            className="icon-btn"
+            className={`icon-btn ${panelsOpen ? "active" : ""}`}
+            style={
+              panelsOpen
+                ? {
+                    borderColor: "#38bdf8",
+                    background: "rgba(14, 165, 233, 0.34)",
+                    color: "#e0f2fe",
+                  }
+                : undefined
+            }
             onClick={() => setPanelsOpen((o) => !o)}
           >
-            {panelsOpen ? "Hide Panels" : "Lab Controls"}
+            {panelsOpen ? "▶ Resume" : "Lab Controls"}
           </button>
         </div>
       </div>
@@ -527,6 +546,15 @@ export function HudOverlay({
               </label>
             </div>
           )}
+
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: "100%", marginTop: 8, textAlign: "center" }}
+            onClick={onResetLineup}
+          >
+            ↺ Reset to Peak [R]
+          </button>
         </aside>
       )}
 
@@ -559,7 +587,7 @@ export function HudOverlay({
                     <button
                       key={id}
                       type="button"
-                      className={`board-chip ${board.shape === id ? "active" : ""}`}
+                      className={`board-chip ${!activeCustomBoardId && board.shape === id ? "active" : ""}`}
                       onClick={() => selectBoard(id)}
                     >
                       <span
@@ -576,6 +604,33 @@ export function HudOverlay({
                     </button>
                   );
                 })}
+                {customBoards.length > 0 && (
+                  <>
+                    <div className="section-label" style={{ marginTop: 4 }}>
+                      My Custom Boards
+                    </div>
+                    {customBoards.map((cb) => (
+                      <button
+                        key={cb.id}
+                        type="button"
+                        className={`board-chip ${activeCustomBoardId === cb.id ? "active" : ""}`}
+                        onClick={() => onSelectCustomBoard(cb)}
+                      >
+                        <span
+                          className="board-swatch"
+                          style={{ background: cb.board.color }}
+                        />
+                        <span className="board-chip-text">
+                          <strong>🛠️ {cb.name}</strong>
+                          <small>
+                            {cb.board.lengthFt.toFixed(1)}&apos; · {Math.round(cb.board.volumeL)}L ·{" "}
+                            {cb.board.tailStyle ?? "squash"} · {cb.board.fins ?? "thruster"}
+                          </small>
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
               </div>
 
               <div className="control-row">
@@ -623,11 +678,66 @@ export function HudOverlay({
                   max={0.95}
                   step={0.05}
                   value={board.rocker}
-                  onChange={(e) =>
-                    setBoard((b) => ({ ...b, rocker: parseFloat(e.target.value) }))
-                  }
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    setBoard((b) => {
+                      const cur = resolveBoardConfig(b);
+                      const delta = val - cur.rocker;
+                      return {
+                        ...cur,
+                        rocker: val,
+                        noseRocker: Math.max(0.1, Math.min(1.0, cur.noseRocker + delta)),
+                        tailRocker: Math.max(0.1, Math.min(1.0, cur.tailRocker + delta)),
+                      };
+                    });
+                  }}
                 />
               </div>
+
+              <div className="control-row">
+                <label>
+                  <span>Speed Boost (Pocket ↔ Jet Surf)</span>
+                  <strong>{Math.round((surfer.speedBoost ?? 0.4) * 100)}%</strong>
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={surfer.speedBoost ?? 0.4}
+                  onChange={(e) =>
+                    setSurfer((s) => ({ ...s, speedBoost: parseFloat(e.target.value) }))
+                  }
+                />
+                <div className="seg-group" style={{ marginTop: 4 }}>
+                  {(
+                    [
+                      { label: "Pocket", val: 0 },
+                      { label: "Default", val: 0.4 },
+                      { label: "Jet Surf", val: 1.0 },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.label}
+                      type="button"
+                      className={`seg-btn ${Math.abs((surfer.speedBoost ?? 0.4) - t.val) <= 0.12 ? "active" : ""}`}
+                      onClick={() => setSurfer((s) => ({ ...s, speedBoost: t.val }))}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {onOpenShapingRoom && (
+                <button
+                  type="button"
+                  className="hud-shaping-link-btn"
+                  onClick={onOpenShapingRoom}
+                >
+                  🛠️ Open 3D Shaping Room (Fins, Tail, Concave, Rails…)
+                </button>
+              )}
             </div>
           ) : (
             <div className="panel-body">
@@ -744,11 +854,17 @@ export function HudOverlay({
                 <div className="bar-track">
                   <div
                     className="bar-fill bar-violet"
-                    style={{ width: `${Math.min(100, (waveClass.waveSpeedPeakMs / maxSpeedRef) * 100)}%` }}
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        ((hudState.localWaveSpeedMs || waveClass.waveSpeedPeakMs) / maxSpeedRef) * 100,
+                      )}%`,
+                    }}
                   />
                 </div>
                 <strong>
-                  {waveClass.waveSpeedPeakMs.toFixed(1)} <small>m/s</small>
+                  {(hudState.localWaveSpeedMs || waveClass.waveSpeedPeakMs).toFixed(1)}{" "}
+                  <small>m/s</small>
                 </strong>
               </div>
             </div>
@@ -798,45 +914,49 @@ export function HudOverlay({
               </div>
             </div>
 
-            <div className="gauge-block">
+            <div className={`gauge-block gauge-block-wave ${isWarnAlert ? "gauge-alert-warn" : isManeuverAlert ? "gauge-alert-score" : ""}`}>
               <div className="gauge-label">
-                <span>
+                <span className={`gauge-status-msg ${waveStatusTone}`}>{waveStatusLabel}</span>
+                <strong className={isManeuverAlert || hudState.pumpPulse > 0.35 ? "gauge-pts-pop" : ""}>
                   {hudState.phase === "riding"
-                    ? hudState.pumpBoostMeter > 0.25
-                      ? "⚡ PUMP DRIVE · WAVE POWER"
-                      : "WAVE PUSH POWER"
-                    : hudState.phase === "popup_ready"
-                      ? "READY — TAP SPACE TO POP UP!"
-                      : "WAVE LIFT / CATCH"}
-                </span>
-                <strong>
-                  {hudState.phase === "riding"
-                    ? `${hudState.wavePowerPct}% · ${Math.round(hudState.rideScore)} pts`
-                    : `${Math.round(hudState.catchProgress * 100)}%`}
+                    ? `${Math.round(hudState.rideScore).toLocaleString()} pts · ${hudState.wavePowerPct}%`
+                    : hudState.rideScore > 0 && hudState.phase === "wipeout"
+                      ? `${Math.round(hudState.rideScore).toLocaleString()} pts`
+                      : `${Math.round(hudState.catchProgress * 100)}%`}
                 </strong>
               </div>
               <div className="gauge-track">
                 <div
                   className={`gauge-fill ${
-                    hudState.phase === "riding"
-                      ? hudState.pumpBoostMeter > 0.25
+                    isWarnAlert
+                      ? "fill-low"
+                      : isManeuverAlert
                         ? "fill-burst"
-                        : "fill-riding"
-                      : hudState.phase === "popup_ready"
-                        ? "fill-ready"
-                        : "fill-catch"
+                        : hudState.phase === "riding"
+                          ? hudState.pumpBoostMeter > 0.25
+                            ? "fill-burst"
+                            : "fill-riding"
+                          : hudState.phase === "popup_ready"
+                            ? "fill-ready"
+                            : "fill-catch"
                   }`}
                   style={{
                     width: `${
-                      hudState.phase === "riding"
-                        ? Math.max(4, Math.min(100, hudState.wavePowerPct))
-                        : Math.round(hudState.catchProgress * 100)
+                      isWarnAlert
+                        ? 100
+                        : hudState.phase === "riding"
+                          ? Math.max(4, Math.min(100, hudState.wavePowerPct))
+                          : Math.round(hudState.catchProgress * 100)
                     }%`,
                   }}
                 />
               </div>
             </div>
           </div>
+
+          {panelsOpen && hudState.feedbackNote && (
+            <div className="cockpit-feedback-line">{hudState.feedbackNote}</div>
+          )}
 
           {panelsOpen && (
             <>

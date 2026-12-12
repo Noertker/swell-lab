@@ -1,7 +1,7 @@
-import { Component, type ReactNode, useEffect, useMemo, useRef } from "react";
+import { Component, type ReactNode, memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Canvas, Sky } from "@threegpu/fiber";
-import { Vector3 } from "three/webgpu";
+import { Canvas, Effects } from "@threegpu/fiber";
+import { type Texture, Vector3 } from "three/webgpu";
 import type {
   BathymetryConfig,
   BoardConfig,
@@ -15,11 +15,14 @@ import type {
   SwellConfig,
 } from "../sim/types";
 import { classifyWave, sampleWaveField } from "../sim/waveField";
-import { getLineupSpawn, getWaveLaunchTime, stepSurferPhysics } from "../sim/surfPhysics";
+import { getWaveLaunchTime, stepSurferPhysics } from "../sim/surfPhysics";
 import { OCEAN_PRESETS, SurfOcean } from "./SurfOcean";
+import { SkyDome } from "./SkyDome";
 import { SeabedAndBeach } from "./SeabedAndBeach";
 import { Sharks } from "./Sharks";
+import { OceanWildlife } from "./OceanWildlife";
 import { SurferAndBoard } from "./SurferAndBoard";
+import { ShapingRoomScene, type ShapingCameraPreset } from "./ShapingRoomScene";
 
 interface SurfSceneProps {
   swell: SwellConfig;
@@ -33,6 +36,12 @@ interface SurfSceneProps {
   compSharkUrgency?: number;
   showBathyGrid: boolean;
   simPaused?: boolean;
+  shapingMode?: boolean;
+  shapingCameraPreset?: ShapingCameraPreset;
+  shapingCameraResetNonce?: number;
+  shapingBoardFlipped?: boolean;
+  shapingZoom?: number;
+  onShapingZoomChange?: (z: number) => void;
   simTimeRef: React.MutableRefObject<number>;
   simStateRef: React.MutableRefObject<SurferSimState>;
   inputRef: React.MutableRefObject<ControlInput>;
@@ -63,6 +72,104 @@ class WebGPUErrorBoundary extends Component<
     return this.props.children;
   }
 }
+
+const DPR_TIERS: Record<GraphicsQuality, [number, number]> = {
+  low: [0.75, 1.0],
+  med: [0.9, 1.4],
+  high: [1.0, 2.0],
+};
+
+/**
+ * Monitors rolling frame time inside <Canvas> and smoothly steps DPR within each
+ * graphics quality tier's range to hold a smooth ~60 fps. Also verifies viewport
+ * dimensions on mount and shapingMode transitions so the swapchain never stalls at 300×150.
+ */
+function AdaptiveResolution({
+  graphicsQuality,
+  shapingMode,
+}: {
+  graphicsQuality: GraphicsQuality;
+  shapingMode: boolean;
+}) {
+  const gl = useThree((s) => s.gl);
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  const setDpr = useThree((s) => s.setDpr);
+
+  const [tierMin, tierMax] = DPR_TIERS[graphicsQuality];
+  const deviceMax = typeof window !== "undefined" ? Math.max(1, window.devicePixelRatio || 1) : 1;
+  const maxDpr = Math.max(tierMin, Math.min(tierMax, deviceMax));
+  const minDpr = Math.min(tierMin, maxDpr);
+
+  const currentDprRef = useRef(maxDpr);
+  const emaMsRef = useRef(16.67);
+  const evalAccumRef = useRef(0);
+  const warmupFramesRef = useRef(0);
+
+  // Reset to tier's target ceiling whenever graphicsQuality changes
+  useEffect(() => {
+    const startDpr = Math.min(maxDpr, Math.max(minDpr, graphicsQuality === "high" ? Math.min(maxDpr, 1.75) : maxDpr));
+    currentDprRef.current = startDpr;
+    emaMsRef.current = 16.67;
+    evalAccumRef.current = 0;
+    warmupFramesRef.current = 0;
+    setDpr(startDpr);
+  }, [graphicsQuality, minDpr, maxDpr, setDpr]);
+
+  // Guard viewport size on cold start and mode toggles so canvas never stays at 300×150
+  useEffect(() => {
+    const syncSize = () => {
+      const parent = gl.domElement?.parentElement;
+      const rect = parent?.getBoundingClientRect();
+      const w = Math.round(rect && rect.width > 320 ? rect.width : size.width > 320 ? size.width : window.innerWidth);
+      const h = Math.round(rect && rect.height > 200 ? rect.height : size.height > 200 ? size.height : window.innerHeight);
+      if (w > 0 && h > 0) {
+        gl.setSize(w, h);
+        if ("aspect" in camera && typeof camera.aspect === "number") {
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+        }
+      }
+    };
+    syncSize();
+    const raf = window.requestAnimationFrame(syncSize);
+    return () => window.cancelAnimationFrame(raf);
+  }, [gl, camera, size.width, size.height, shapingMode]);
+
+  useFrame((_, delta) => {
+    // Skip first few cold-start shader-compile frames before adapting resolution
+    if (warmupFramesRef.current < 24) {
+      warmupFramesRef.current += 1;
+      return;
+    }
+
+    const frameMs = Math.min(delta * 1000, 100);
+    emaMsRef.current = emaMsRef.current * 0.9 + frameMs * 0.1;
+    evalAccumRef.current += Math.min(delta, 0.1);
+
+    if (evalAccumRef.current < 0.85) return;
+    evalAccumRef.current = 0;
+
+    const ema = emaMsRef.current;
+    const cur = currentDprRef.current;
+    let next = cur;
+
+    if (ema > 19.5 && cur > minDpr + 0.01) {
+      next = Math.max(minDpr, Math.round((cur - 0.08) * 100) / 100);
+    } else if (ema < 14.5 && cur < maxDpr - 0.01) {
+      next = Math.min(maxDpr, Math.round((cur + 0.05) * 100) / 100);
+    }
+
+    if (Math.abs(next - cur) >= 0.02) {
+      currentDprRef.current = next;
+      setDpr(next);
+    }
+  });
+
+  return null;
+}
+
+const expDamp = (lambda: number, dt: number) => 1 - Math.exp(-lambda * dt);
 
 function SimulationRig({
   swell,
@@ -123,8 +230,10 @@ function SimulationRig({
     orbitOffset.current.pitch = 0;
   }, [cameraMode]);
 
+  // Priority -1: physics & camera step FIRST every frame before SurfOcean, SurferAndBoard,
+  // and Sharks read simTimeRef / simStateRef (eliminates 1-frame surfer/camera jitter!).
   useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.05);
+    const dt = Math.min(delta, 0.1);
     let s = simStateRef.current;
 
     if (!simPaused) {
@@ -157,34 +266,14 @@ function SimulationRig({
       prevPhaseRef.current = s.phase;
     }
 
-    // Fixed camera side based ONLY on the reef bathymetry (NEVER flips when the surfer carves!)
-    const reefSide = bathy.shape === "left-reef" ? -1 : 1;
-
     const { yaw, pitch } = orbitOffset.current;
 
-    if (cameraMode === "barrel") {
-      // ── BARREL VIEW (Steady Shoulder Water-Housing — In Front of Wave) ──
-      // Rock-solid angle on the open-shoulder shoreward side looking back into the
-      // curling barrel & surfer. Never switches sides when you carve or snap!
-      const baseAngle = reefSide * 1.15 + yaw;
-      const dist = 16.5;
-      const height = 3.2;
-
-      desiredPos.set(
-        s.x + Math.sin(baseAngle) * dist,
-        Math.max(1.5, s.y + height + pitch * 10),
-        s.z - Math.cos(baseAngle) * dist * 0.65 - 3.2,
-      );
-      desiredLook.set(
-        s.x - reefSide * 1.8,
-        s.y + 1.1,
-        s.z + 2.4,
-      );
-    } else if (cameraMode === "downline") {
-      // ── DOWN THE LINE (In front of the wave, surfer centered, looking down the wall!) ──
-      // Positioned on the open shoreward/trailing side looking straight THROUGH the surfer
-      // down the peeling wave wall so the surfer stays centered and the wave never blocks view!
-      const baseAzimuth = reefSide * -1.0 + yaw; // trailing shoreward diagonal looking down the line
+    if (cameraMode === "left" || cameraMode === "right") {
+      // ── LEFT / RIGHT DOWN-THE-LINE VIEWS (In Front of Wave, Surfer Centered!) ──
+      // "right" looks down a Right wave (+X); "left" looks down a Left wave (-X).
+      // Strictly user-selected — never auto-flips when carving or switching spots!
+      const dirSign = cameraMode === "right" ? 1 : -1;
+      const baseAzimuth = -dirSign * 1.0 + yaw;
       const dist = 12.2;
       const height = 3.2;
 
@@ -204,16 +293,13 @@ function SimulationRig({
         Math.max(camWaterY + 1.4, s.y + height + pitch * 9),
         camZ,
       );
-      // Aim right through the surfer so they stay centered while the open wall stretches down the line!
       desiredLook.set(
-        s.x + reefSide * 1.1,
+        s.x + dirSign * 1.1,
         s.y + 0.9,
         s.z + 0.5,
       );
     } else if (cameraMode === "pov") {
-      // ── SURFER POV (Wide-Angle GoPro View — Pulled Slightly Back for Full Board & Wave Context!) ──
-      // Wide 78° FOV and slightly zoomed-out tail-mount/over-shoulder perspective so you clearly see
-      // your whole surfboard, rails, curling barrel ceiling, and the steep wave wall down the line!
+      // ── SURFER POV (Wide-Angle GoPro View — Full Board & Wave Context!) ──
       const fwdX = Math.sin(s.headingRad);
       const fwdZ = -Math.cos(s.headingRad);
       const eyeHeight = 0.92 + s.standBlend * 1.12;
@@ -232,7 +318,6 @@ function SimulationRig({
 
       desiredPos.set(camX, camY, camZ);
 
-      // Look smoothly over the board nose & down the steep face, pitching downward higher on the crest!
       const heightRatio = Math.max(0, Math.min(1, (s.y + 0.2) / 2.2));
       const slopeRatio = Math.max(0, Math.min(1, s.localFaceSlopeDeg / 26));
       const lookDist = 13.5;
@@ -246,17 +331,17 @@ function SimulationRig({
       );
     }
 
-    // Smoothly widen FOV to 78° in Surfer POV (GoPro wide-angle!) and return to 54° in external views
+    // Frame-rate-independent exponential damping for FOV & camera follow
     if ("fov" in camera && typeof camera.fov === "number") {
       const targetFov = cameraMode === "pov" ? 78 : 54;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
+        camera.fov += (targetFov - camera.fov) * expDamp(8.0, dt);
         camera.updateProjectionMatrix();
       }
     }
 
-    const posLerp = cameraMode === "pov" ? Math.min(1, dt * 16) : Math.min(1, dt * 5.2);
-    const lookLerp = cameraMode === "pov" ? Math.min(1, dt * 14) : Math.min(1, dt * 7.0);
+    const posLerp = cameraMode === "pov" ? expDamp(16.0, dt) : expDamp(5.2, dt);
+    const lookLerp = cameraMode === "pov" ? expDamp(14.0, dt) : expDamp(7.0, dt);
     camera.position.lerp(desiredPos, posLerp);
     currentLook.current.lerp(desiredLook, lookLerp);
     camera.lookAt(currentLook.current);
@@ -266,13 +351,38 @@ function SimulationRig({
       hudAccum.current = 0;
       onHudSync({ ...s });
     }
-  });
+  }, -1);
 
   return null;
 }
 
-export function SurfScene(props: SurfSceneProps) {
+const CANVAS_CAMERA = { position: [-84, 4.5, 22] as [number, number, number], fov: 54, near: 0.2, far: 2000 };
+const CANVAS_DPR: [number, number] = [1, 2];
+const CANVAS_STYLE = { width: "100%", height: "100%", display: "block" } as const;
+const HIGH_BLOOM = { strength: 0.22, radius: 0.42, threshold: 1.25 } as const;
+
+// Reactive bridge into R3F's separate reconciler so <Canvas> NEVER re-renders while
+// WebGPURenderer.init() is running (eliminates cold-start 300×150 canvas races & 20Hz Canvas commits!)
+let latestSceneProps: SurfSceneProps | null = null;
+const scenePropListeners = new Set<() => void>();
+function notifySceneProps() {
+  for (const fn of scenePropListeners) fn();
+}
+function subscribeSceneProps(fn: () => void) {
+  scenePropListeners.add(fn);
+  return () => {
+    scenePropListeners.delete(fn);
+  };
+}
+function getScenePropsSnapshot(): SurfSceneProps {
+  return latestSceneProps!;
+}
+
+function SceneBridge() {
+  const props = useSyncExternalStore(subscribeSceneProps, getScenePropsSnapshot);
   const palette = OCEAN_PRESETS[props.swell.preset];
+  const [skyEnv, setSkyEnv] = useState<Texture | null>(null);
+
   const sunPos = useMemo<[number, number, number]>(
     () => [palette.sunDir[0] * 120, palette.sunDir[1] * 120, palette.sunDir[2] * 120],
     [palette],
@@ -281,86 +391,210 @@ export function SurfScene(props: SurfSceneProps) {
   const skySettings = useMemo(() => {
     switch (props.swell.preset) {
       case "golden":
-        return { turbidity: 5.5, rayleigh: 2.8, cloudCoverage: 0.35, cloudDensity: 0.45, dirIntensity: 2.6, ambIntensity: 0.55 };
+        return {
+          turbidity: 4.8,
+          rayleigh: 2.6,
+          exposure: 0.34,
+          horizonCompress: 0.28,
+          cloudCoverage: 0.42,
+          cloudDensity: 0.66,
+          cloudShadowColor: "#786c82",
+          cloudLightColor: "#ffe2b8",
+          groundBounceColor: "#062535",
+          dirColor: "#ffdca8",
+          dirIntensity: 2.6,
+          ambIntensity: 0.55,
+        };
       case "storm":
-        return { turbidity: 9.0, rayleigh: 0.6, cloudCoverage: 0.82, cloudDensity: 0.78, dirIntensity: 1.4, ambIntensity: 0.75 };
+        return {
+          turbidity: 8.5,
+          rayleigh: 0.7,
+          exposure: 0.16,
+          horizonCompress: 0.34,
+          cloudCoverage: 0.84,
+          cloudDensity: 0.88,
+          cloudShadowColor: "#2d3b49",
+          cloudLightColor: "#9fb0bf",
+          groundBounceColor: "#041820",
+          dirColor: "#dbe7f2",
+          dirIntensity: 1.4,
+          ambIntensity: 0.72,
+        };
       case "glass":
-        return { turbidity: 1.4, rayleigh: 1.2, cloudCoverage: 0.16, cloudDensity: 0.3, dirIntensity: 2.8, ambIntensity: 0.6 };
+        return {
+          turbidity: 1.5,
+          rayleigh: 1.25,
+          exposure: 0.21,
+          horizonCompress: 0.22,
+          cloudCoverage: 0.22,
+          cloudDensity: 0.46,
+          cloudShadowColor: "#7ea0c2",
+          cloudLightColor: "#fffdf8",
+          groundBounceColor: "#052a3b",
+          dirColor: "#fff8ed",
+          dirIntensity: 2.8,
+          ambIntensity: 0.6,
+        };
       default:
-        return { turbidity: 2.2, rayleigh: 1.35, cloudCoverage: 0.32, cloudDensity: 0.4, dirIntensity: 2.8, ambIntensity: 0.65 };
+        return {
+          turbidity: 2.1,
+          rayleigh: 1.38,
+          exposure: 0.24,
+          horizonCompress: 0.24,
+          cloudCoverage: 0.35,
+          cloudDensity: 0.6,
+          cloudShadowColor: "#6f92b5",
+          cloudLightColor: "#fffcf4",
+          groundBounceColor: "#052c3e",
+          dirColor: "#fff7ea",
+          dirIntensity: 2.8,
+          ambIntensity: 0.65,
+        };
     }
   }, [props.swell.preset]);
 
-  const dprSetting: number | [number, number] =
-    props.graphicsQuality === "low" ? 1 : props.graphicsQuality === "med" ? [1, 1.5] : [1, 2];
+  const shapingActive = Boolean(props.shapingMode);
+
+  return (
+    <>
+      <AdaptiveResolution
+        graphicsQuality={props.graphicsQuality}
+        shapingMode={shapingActive}
+      />
+
+      {shapingActive ? (
+        <ShapingRoomScene
+          board={props.board}
+          cameraPreset={props.shapingCameraPreset ?? "studio"}
+          cameraResetNonce={props.shapingCameraResetNonce ?? 0}
+          flipped={props.shapingBoardFlipped ?? false}
+          zoom={props.shapingZoom ?? 1.0}
+          onZoomChange={props.onShapingZoomChange ?? (() => {})}
+        />
+      ) : (
+        <>
+          {/* Exposure-Calibrated Preetham Sky Dome + Live PMREM Environment IBL */}
+          <SkyDome
+            sunPosition={sunPos}
+            turbidity={skySettings.turbidity}
+            rayleigh={skySettings.rayleigh}
+            exposure={skySettings.exposure}
+            horizonCompress={skySettings.horizonCompress}
+            cloudCoverage={skySettings.cloudCoverage}
+            cloudDensity={skySettings.cloudDensity}
+            cloudShadowColor={skySettings.cloudShadowColor}
+            cloudLightColor={skySettings.cloudLightColor}
+            groundBounceColor={skySettings.groundBounceColor}
+            environment
+            onEnvironmentReady={setSkyEnv}
+          />
+
+          <ambientLight intensity={skySettings.ambIntensity} />
+          <directionalLight
+            position={sunPos}
+            intensity={skySettings.dirIntensity}
+            color={skySettings.dirColor}
+          />
+
+          {/* Bathymetry Sandbar Seabed & Golden Beach */}
+          <SeabedAndBeach bathy={props.bathy} showBathyGrid={props.showBathyGrid} />
+
+          {/* Unified WebGPU Ocean + Real Sky PMREM IBL + GGX Sun Glitter + Barrel Curtain */}
+          <SurfOcean
+            swell={props.swell}
+            bathy={props.bathy}
+            graphicsQuality={props.graphicsQuality}
+            proRealism={props.catchDifficulty === "advanced"}
+            envTexture={skyEnv}
+            simPaused={props.simPaused}
+            simTimeRef={props.simTimeRef}
+            simStateRef={props.simStateRef}
+          />
+
+          {/* 3D Articulated Surfer + Procedurally Sculpted Surfboard + Spray */}
+          <SurferAndBoard
+            board={props.board}
+            simStateRef={props.simStateRef}
+            hideSurferBody={props.cameraMode === "pov"}
+          />
+
+          {/* Patrol & Hunter Sharks (chase straight-liners & steal your board if 30s expires!) */}
+          <Sharks
+            swell={props.swell}
+            bathy={props.bathy}
+            board={props.board}
+            proRealism={props.catchDifficulty === "advanced"}
+            compUrgency={props.compSharkUrgency ?? 0}
+            simPaused={props.simPaused}
+            simTimeRef={props.simTimeRef}
+            simStateRef={props.simStateRef}
+          />
+
+          {/* Special Ocean Wildlife: Wave-Surfing Dolphins, Spy-Hopping Sea Lions & Board-Stealing Sea Otters */}
+          <OceanWildlife
+            swell={props.swell}
+            bathy={props.bathy}
+            board={props.board}
+            proRealism={props.catchDifficulty === "advanced"}
+            simPaused={props.simPaused}
+            simTimeRef={props.simTimeRef}
+            simStateRef={props.simStateRef}
+          />
+
+          {/* Physics Step + Barrel & Down-the-Line Camera Rig (priority -1: runs FIRST every frame) */}
+          <SimulationRig
+            swell={props.swell}
+            bathy={props.bathy}
+            board={props.board}
+            surfer={props.surfer}
+            cameraMode={props.cameraMode}
+            catchDifficulty={props.catchDifficulty}
+            gameMode={props.gameMode}
+            simPaused={props.simPaused}
+            simTimeRef={props.simTimeRef}
+            simStateRef={props.simStateRef}
+            inputRef={props.inputRef}
+            onHudSync={props.onHudSync}
+          />
+
+          {/* High-Tier Subtle HDR Sun-Glitter & Solar Disc Bloom */}
+          {props.graphicsQuality === "high" && <Effects bloom={HIGH_BLOOM} />}
+        </>
+      )}
+    </>
+  );
+}
+
+const StaticWebGPUCanvas = memo(function StaticWebGPUCanvas() {
+  return (
+    <Canvas
+      camera={CANVAS_CAMERA}
+      dpr={CANVAS_DPR}
+      style={CANVAS_STYLE}
+      onCreated={(state: { gl: { setSize: (w: number, h: number) => void }; camera: { aspect?: number; updateProjectionMatrix?: () => void }; size: { width: number; height: number } }) => {
+        const w = state.size.width > 320 ? state.size.width : window.innerWidth;
+        const h = state.size.height > 200 ? state.size.height : window.innerHeight;
+        state.gl.setSize(w, h);
+        if (typeof state.camera.aspect === "number") {
+          state.camera.aspect = w / h;
+          state.camera.updateProjectionMatrix?.();
+        }
+      }}
+    >
+      <SceneBridge />
+    </Canvas>
+  );
+});
+
+export function SurfScene(props: SurfSceneProps) {
+  latestSceneProps = props;
+  useEffect(() => {
+    notifySceneProps();
+  });
 
   return (
     <WebGPUErrorBoundary>
-      <Canvas
-        camera={{ position: [-84, 4.5, 22], fov: 54, near: 0.2, far: 2000 }}
-        dpr={dprSetting}
-        style={{ width: "100%", height: "100%", display: "block" }}
-      >
-        {/* ThreeGPU Atmospheric Sky + Live PMREM Environment IBL */}
-        <Sky
-          sunPosition={sunPos}
-          turbidity={skySettings.turbidity}
-          rayleigh={skySettings.rayleigh}
-          cloudCoverage={skySettings.cloudCoverage}
-          cloudDensity={skySettings.cloudDensity}
-          environment
-        />
-
-        <ambientLight intensity={skySettings.ambIntensity} />
-        <directionalLight position={sunPos} intensity={skySettings.dirIntensity} color="#fff7ea" />
-
-        {/* Bathymetry Sandbar Seabed & Golden Beach */}
-        <SeabedAndBeach bathy={props.bathy} showBathyGrid={props.showBathyGrid} />
-
-        {/* Simplified Calm ThreeGPU Ocean + Ultra-Dense Single Hero Wave & Barrel Spray */}
-        <SurfOcean
-          swell={props.swell}
-          bathy={props.bathy}
-          graphicsQuality={props.graphicsQuality}
-          proRealism={props.catchDifficulty === "advanced"}
-          simTimeRef={props.simTimeRef}
-          simStateRef={props.simStateRef}
-        />
-
-        {/* 3D Articulated Surfer + Procedurally Sculpted Surfboard + Spray */}
-        <SurferAndBoard
-          board={props.board}
-          simStateRef={props.simStateRef}
-          hideSurferBody={props.cameraMode === "pov"}
-        />
-
-        {/* Patrol & Hunter Sharks (chase straight-liners & steal your board if 30s expires!) */}
-        <Sharks
-          swell={props.swell}
-          bathy={props.bathy}
-          board={props.board}
-          proRealism={props.catchDifficulty === "advanced"}
-          compUrgency={props.compSharkUrgency ?? 0}
-          simTimeRef={props.simTimeRef}
-          simStateRef={props.simStateRef}
-        />
-
-        {/* Physics Step + Barrel & Down-the-Line Camera Rig */}
-        <SimulationRig
-          swell={props.swell}
-          bathy={props.bathy}
-          board={props.board}
-          surfer={props.surfer}
-          cameraMode={props.cameraMode}
-          catchDifficulty={props.catchDifficulty}
-          gameMode={props.gameMode}
-          simPaused={props.simPaused}
-          simTimeRef={props.simTimeRef}
-          simStateRef={props.simStateRef}
-          inputRef={props.inputRef}
-          onHudSync={props.onHudSync}
-        />
-      </Canvas>
+      <StaticWebGPUCanvas />
     </WebGPUErrorBoundary>
   );
 }
