@@ -386,15 +386,16 @@ function computeBoardFloatPose(
   wc: WaveClassification,
   rollRad = 0,
   renderedPitchRad?: number,
+  proRealism = false,
 ): { y: number; targetPitch: number } {
   const halfLen = board.lengthFt * 0.3048 * 1.18 * 0.5;
   const halfWidth = 0.32;
   const sideX = -fwdZ; // board +X (right rail)
   const sideZ = fwdX;
 
-  const wTail = sampleWaveField(x - fwdX * halfLen, z - fwdZ * halfLen, time, swell, bathy, wc);
-  const wMid = sampleWaveField(x, z, time, swell, bathy, wc);
-  const wNose = sampleWaveField(x + fwdX * halfLen, z + fwdZ * halfLen, time, swell, bathy, wc);
+  const wTail = sampleWaveField(x - fwdX * halfLen, z - fwdZ * halfLen, time, swell, bathy, wc, proRealism);
+  const wMid = sampleWaveField(x, z, time, swell, bathy, wc, proRealism);
+  const wNose = sampleWaveField(x + fwdX * halfLen, z + fwdZ * halfLen, time, swell, bathy, wc, proRealism);
 
   // Sample left & right rails slightly aft (where the surfer's feet stand!)
   const standOff = halfLen * 0.28;
@@ -407,6 +408,7 @@ function computeBoardFloatPose(
     swell,
     bathy,
     wc,
+    proRealism,
   );
   const wLeftRail = sampleWaveField(
     sxBase - sideX * halfWidth,
@@ -415,6 +417,7 @@ function computeBoardFloatPose(
     swell,
     bathy,
     wc,
+    proRealism,
   );
 
   // True water slope angle along board axis (+ = nose up, - = nose down)
@@ -493,11 +496,13 @@ export function stepSurferPhysics(
   }
 
   // Sample exact periodic swell-train wave surface under surfer
+  const isEasyMode = catchDifficulty === "easy";
+  const proRealism = catchDifficulty === "advanced";
   const hero = getHeroWaveState(time, swell, state.x, state.z);
   state.heroWaveZ = hero.heroWaveZ;
   state.heroWaveIndex = hero.waveIndex;
-  const wave = sampleWaveField(state.x, state.z, time, swell, bathy, wc);
-  const nextInfo = getNextApproachingWaveInfo(state.x, state.z, time, swell, bathy);
+  const wave = sampleWaveField(state.x, state.z, time, swell, bathy, wc, proRealism);
+  const nextInfo = getNextApproachingWaveInfo(state.x, state.z, time, swell, bathy, proRealism);
   state.nextWaveDistM = nextInfo.distM;
   state.nextWaveEtaSec = nextInfo.etaSec;
   state.isSetWave = nextInfo.isSetWave;
@@ -619,10 +624,11 @@ export function stepSurferPhysics(
     const rFwdZ = -Math.cos(state.headingRad);
 
     // ── Board-Length & Lift Shoulder Requirement ──────────────────────────
+    // Pro Mode requires staying closer to the steep pocket shoulder ahead of the barrel!
     const minShoulderSlopeDeg = clamp(
-      14.5 - (board.lengthFt - 5.4) * 1.35 - (metrics.liftThrustRating - 0.8) * 4.5,
-      4.8,
-      11.5,
+      (proRealism ? 17.0 : 14.5) - (board.lengthFt - 5.4) * 1.35 - (metrics.liftThrustRating - 0.8) * 4.5,
+      proRealism ? 7.2 : 4.8,
+      proRealism ? 14.5 : 11.5,
     );
 
     // ── True Wave Energy Under the Board ──────────────────────────────────
@@ -963,6 +969,8 @@ export function stepSurferPhysics(
       bathy,
       wc,
       state.rollRad,
+      undefined,
+      proRealism,
     );
     // Visual pitch: stalling weights the tail pad slightly lifting the nose ~6° into the stall!
     const stallPitchLift = state.stallBlend * 0.11;
@@ -981,6 +989,7 @@ export function stepSurferPhysics(
       wc,
       state.rollRad,
       state.pitchRad,
+      proRealism,
     );
     // ── LIP AIR LAUNCH (Press A at the lip — requires a deep Bottom Turn & scales with speed!) ──
     const isAirborne = state.airHeightM > 0.01 || state.airVy > 0;
@@ -1234,11 +1243,11 @@ export function stepSurferPhysics(
 
     // ── Ride End Conditions (True Surfing Physics + Fair Makeable Barrel Lip Collision!) ──
     // 1) Barrel Mode Front Crashing Lip Collision vs Open Tube End:
-    //    - Entering & exiting through the OPEN END of the tube along the concave inner wall is 100% safe!
-    //    - Punching through the FRONT CRASHING LIP WALL (barrelLipHitZone, evaluated at exact crown curl)
-    //      knocks you right off at ANY speed!
+    //    - Easy Mode: crash-free free-for-all — lip & barrel roof NEVER knock you off!
+    //    - Mid & Pro Modes: punching through the crashing front lip wall or driving into the barrel roof crashes you!
     const barrelActive = swell.barrelMode !== false && wave.curl >= 0.35;
     const inHeavyLipHazard =
+      !isEasyMode &&
       !airborneNow &&
       swell.barrelMode !== false &&
       state.rideTimeSec > 0.7 &&
@@ -1250,13 +1259,13 @@ export function stepSurferPhysics(
       state.lipHitExposureSec = Math.max(0, state.lipHitExposureSec - clampedDt * 4.0);
     }
 
-    const hitByFallingLip = state.lipHitExposureSec >= 0.06;
+    const hitByFallingLip = !isEasyMode && state.lipHitExposureSec >= 0.06;
     // Coming up into the curved upper roof / back of the barrel crashes IMMEDIATELY on contact
-    // (using exact overhead roof clearance `barrelLipHeightM - wave.height` so you NEVER ride
-    // through the back of the barrel before crashing!)
+    // (disabled in Easy Mode free-for-all!)
     const roofClearanceM =
       wave.barrelLipHeightM !== null ? wave.barrelLipHeightM - wave.height : 99;
     const hitBarrelCeiling =
+      !isEasyMode &&
       !airborneNow &&
       swell.barrelMode !== false &&
       state.rideTimeSec > 0.55 &&
@@ -1481,6 +1490,7 @@ export function stepSurferPhysics(
     const pearlMargin = catchDifficulty === "advanced" ? -2.5 : catchDifficulty === "easy" ? 4.0 : 0;
 
     if (
+      !isEasyMode &&
       wave.faceSlopeDeg > (catchDifficulty === "advanced" ? 26 : 29) &&
       effectiveDropSlope > metrics.pearlToleranceDeg + pearlMargin
     ) {
@@ -1760,6 +1770,8 @@ export function stepSurferPhysics(
     bathy,
     wc,
     state.rollRad,
+    undefined,
+    proRealism,
   );
   state.y = floatPose.y - state.duckDiveDepth;
   state.speedMs = Math.hypot(state.vx, state.vz);
@@ -1771,11 +1783,14 @@ export function stepSurferPhysics(
   state.rollRad += (targetRoll - state.rollRad) * Math.min(1, clampedDt * 8);
 
   // ── Barrel Lip Crash While Waiting / Paddling (Duck Dive D passes cleanly UNDER the lip!) ──
-  // If submerged in a Duck Dive (`duckDiveDepth > 0.22m`), the crashing barrel lip passes harmlessly overhead!
-  const safeUnderLip = state.duckDiveDepth > 0.22;
+  // Easy Mode: crash-free free-for-all! Mid & Pro Modes: duck dive (D) or get crushed by the lip!
+  const safeUnderLip = isEasyMode || state.duckDiveDepth > 0.22;
   if (safeUnderLip) {
     state.lipHitExposureSec = 0;
-    if (wave.barrelLipHitZone || (swell.barrelMode !== false && wave.curl > 0.45 && Math.abs(wave.signedDistFromCrest) < 7.5)) {
+    if (
+      state.duckDiveDepth > 0.22 &&
+      (wave.barrelLipHitZone || (swell.barrelMode !== false && wave.curl > 0.45 && Math.abs(wave.signedDistFromCrest) < 7.5))
+    ) {
       state.maneuverBanner = "🤿 CLEAN DUCK DIVE UNDER THE LIP!";
       state.maneuverTimer = 1.15;
     }
@@ -1827,8 +1842,8 @@ export function stepSurferPhysics(
     state.attemptPeakSpeedMs = Math.max(state.attemptPeakSpeedMs, effectiveSpeedTowardWave);
   }
 
-  const minAlign = catchDifficulty === "easy" ? 0.32 : catchDifficulty === "intermediate" ? 0.45 : 0.58;
-  const minSlope = catchDifficulty === "easy" ? 4.8 : catchDifficulty === "intermediate" ? 7.2 : 10.5;
+  const minAlign = catchDifficulty === "easy" ? 0.32 : catchDifficulty === "intermediate" ? 0.45 : 0.62;
+  const minSlope = catchDifficulty === "easy" ? 4.8 : catchDifficulty === "intermediate" ? 7.2 : 14.5;
   const speedRatioGate = catchDifficulty === "easy" ? 0.35 : catchDifficulty === "intermediate" ? 0.74 : 0.89;
   const popupThreshold = catchDifficulty === "easy" ? 0.42 : catchDifficulty === "intermediate" ? 0.58 : 0.72;
 

@@ -5,6 +5,7 @@ import { classifyWave, getBathymetryDepth, sampleWaveField } from "../sim/waveFi
 interface LineupRadarProps {
   swell: SwellConfig;
   bathy: BathymetryConfig;
+  proRealism?: boolean;
   stateRef: React.MutableRefObject<SurferSimState>;
   simTimeRef: React.MutableRefObject<number>;
 }
@@ -24,6 +25,7 @@ const WORLD_Z_MAX = 122; // Deep Offshore Ocean (top of radar)
 export function LineupRadar({
   swell,
   bathy,
+  proRealism = false,
   stateRef,
   simTimeRef,
 }: LineupRadarProps) {
@@ -58,7 +60,7 @@ export function LineupRadar({
           continue;
         }
 
-        const d = getBathymetryDepth(x, z, bathy);
+        const d = getBathymetryDepth(x, z, bathy, proRealism);
         // Depth color gradient: glowing turquoise shallow sandbar -> deep navy channel
         const shallow = Math.max(0, Math.min(1, 1 - (d - 0.5) / 5.5));
         const contour = Math.abs((d * 1.4) % 1 - 0.5) < 0.055 ? 24 : 0;
@@ -70,7 +72,7 @@ export function LineupRadar({
       }
     }
     bgImageRef.current = img;
-  }, [bathy]);
+  }, [bathy, proRealism]);
 
   // Animate wave crests & surfer marker at ~15 fps
   useEffect(() => {
@@ -100,7 +102,7 @@ export function LineupRadar({
         const z = WORLD_Z_MAX - (py / H) * (WORLD_Z_MAX - WORLD_Z_MIN);
         for (let px = 0; px < W; px += stepX) {
           const x = WORLD_X_MAX - (px / W) * (WORLD_X_MAX - WORLD_X_MIN);
-          const w = sampleWaveField(x, z, t, swell, bathy, wc);
+          const w = sampleWaveField(x, z, t, swell, bathy, wc, proRealism);
           if (w.foam > 0.25) {
             ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(0.85, w.foam * 0.9)})`;
             ctx.fillRect(px, py, stepX, stepY);
@@ -152,7 +154,7 @@ export function LineupRadar({
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [swell, bathy, stateRef, simTimeRef]);
+  }, [swell, bathy, proRealism, stateRef, simTimeRef]);
 
   return (
     <div className="radar-card">

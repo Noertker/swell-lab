@@ -6,6 +6,7 @@ import type {
   CompPlayer,
   CompScreen,
   GameMode,
+  GraphicsQuality,
   SwellConfig,
   WaveScoreBreakdown,
 } from "../sim/types";
@@ -39,6 +40,8 @@ interface CompOverlaysProps {
   onSelectBoardShape: (shape: BoardShapeId) => void;
   catchDifficulty: CatchDifficulty;
   setCatchDifficulty: React.Dispatch<React.SetStateAction<CatchDifficulty>>;
+  graphicsQuality: GraphicsQuality;
+  setGraphicsQuality: React.Dispatch<React.SetStateAction<GraphicsQuality>>;
   onStartComp: () => void;
   onStartFreeSurf: () => void;
   onDropInReady: () => void;
@@ -66,6 +69,8 @@ export function CompOverlays({
   onSelectBoardShape,
   catchDifficulty,
   setCatchDifficulty,
+  graphicsQuality,
+  setGraphicsQuality,
   onStartComp,
   onStartFreeSurf,
   onDropInReady,
@@ -95,12 +100,39 @@ export function CompOverlays({
       <div className="comp-backdrop">
         <div className="comp-modal comp-menu-modal">
           <div className="comp-header">
-            <div className="comp-badge">SWELL LAB · PRO HEAT</div>
-            <h1 className="comp-title">5-WAVE SURF COMPETITION</h1>
+            <div className="comp-badge">SWELL LAB · WEBGPU SURF SIM</div>
+            <h1 className="comp-title">SWELL LAB</h1>
             <p className="comp-sub">
-              Each surfer gets <strong>{WAVES_PER_PLAYER} waves</strong> (identical wave setup per round).
-              Your <strong>best {COUNTED_WAVES} count</strong>—the 2 lowest scores are dropped!
+              5-Wave Competition (<strong>best {COUNTED_WAVES} of {WAVES_PER_PLAYER}</strong> count) or seamless Free Surf.
             </p>
+          </div>
+
+          <div className="howto-box">
+            <div className="howto-primary">
+              <div className="howto-card">
+                <span className="howto-step">1. PADDLE</span>
+                <div className="howto-keys">
+                  <kbd>↑</kbd> Cruise · <kbd>SPACE</kbd> Burst
+                </div>
+              </div>
+              <div className="howto-card">
+                <span className="howto-step">2. TURN &amp; PUMP</span>
+                <div className="howto-keys">
+                  <kbd>←</kbd> <kbd>→</kbd> Steer &amp; Carve
+                </div>
+              </div>
+              <div className="howto-card">
+                <span className="howto-step">3. POP UP</span>
+                <div className="howto-keys">
+                  <kbd>SPACE</kbd> / <kbd>↑</kbd> On Lift
+                </div>
+              </div>
+            </div>
+            <div className="howto-extra">
+              <span><kbd>S</kbd> Barrel Stall</span>
+              <span><kbd>A</kbd> Lip Air (after bottom turn)</span>
+              <span><kbd>D</kbd> Duck Dive</span>
+            </div>
           </div>
 
           <div className="comp-section">
@@ -205,7 +237,7 @@ export function CompOverlays({
             </div>
 
             <div className="comp-setting-col">
-              <div className="comp-mini-label">CATCH DIFFICULTY</div>
+              <div className="comp-mini-label">DIFFICULTY</div>
               <div className="comp-mini-pills">
                 {(
                   [
@@ -225,6 +257,36 @@ export function CompOverlays({
                 ))}
               </div>
             </div>
+
+            <div className="comp-setting-col">
+              <div className="comp-mini-label">GRAPHICS</div>
+              <div className="comp-mini-pills">
+                {(
+                  [
+                    { id: "low", label: "Low" },
+                    { id: "med", label: "Med" },
+                    { id: "high", label: "High" },
+                  ] as { id: GraphicsQuality; label: string }[]
+                ).map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    className={`mini-pill ${graphicsQuality === q.id ? "active" : ""}`}
+                    onClick={() => setGraphicsQuality(q.id)}
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="diff-note">
+            {catchDifficulty === "easy"
+              ? "Easy Mode: Free-for-all — instant catch and the barrel lip never crashes you."
+              : catchDifficulty === "intermediate"
+                ? "Mid Mode: Lip & barrel roof cause crashes, with long forgiving shoulders."
+                : "Pro Mode: Realistic soft outer shoulders — tight pocket ahead of the barrel rewards timing & positioning."}
           </div>
 
           <div className="comp-actions-row">

@@ -43,7 +43,13 @@ import {
 } from "three/tsl";
 import { OceanFFT, FFT_DEFAULTS, type CascadeOutput } from "@threegpu/ocean-fft";
 import { makeDetailTexture } from "@threegpu/ocean-material";
-import type { BathymetryConfig, OceanPreset, SurferSimState, SwellConfig } from "../sim/types";
+import type {
+  BathymetryConfig,
+  GraphicsQuality,
+  OceanPreset,
+  SurferSimState,
+  SwellConfig,
+} from "../sim/types";
 import {
   classifyWave,
   getHeroWaveKinematics,
@@ -150,9 +156,52 @@ const SHAPE_TO_INDEX: Record<BathymetryConfig["shape"], number> = {
 interface SurfOceanProps {
   swell: SwellConfig;
   bathy: BathymetryConfig;
+  graphicsQuality: GraphicsQuality;
+  proRealism: boolean;
   simTimeRef: React.MutableRefObject<number>;
   simStateRef: React.MutableRefObject<SurferSimState>;
 }
+
+const QUALITY_SPECS: Record<
+  GraphicsQuality,
+  {
+    fftRes: number;
+    cascades: number;
+    oceanSegX: number;
+    oceanSegZ: number;
+    lipSegX: number;
+    lipSegV: number;
+    lipSlots: number[];
+  }
+> = {
+  low: {
+    fftRes: 64,
+    cascades: 2,
+    oceanSegX: 140,
+    oceanSegZ: 140,
+    lipSegX: 100,
+    lipSegV: 18,
+    lipSlots: [-1, 0, 1],
+  },
+  med: {
+    fftRes: 64,
+    cascades: 3,
+    oceanSegX: 210,
+    oceanSegZ: 210,
+    lipSegX: 150,
+    lipSegV: 24,
+    lipSlots: [-1, 0, 1, 2],
+  },
+  high: {
+    fftRes: 256,
+    cascades: 3,
+    oceanSegX: 300,
+    oceanSegZ: 300,
+    lipSegX: 220,
+    lipSegV: 36,
+    lipSlots: [-1, 0, 1, 2],
+  },
+};
 
 const LIP_MIST_COUNT = 56;
 
@@ -165,10 +214,18 @@ const LIP_MIST_COUNT = 56;
  *  - Full 256x256 3-cascade ThreeGPU OceanFFT derivative normals applied in true curved
  *    wave-surface tangent space (T, B, N) everywhere for consistent, sparkling liquid water.
  */
-export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanProps) {
+export function SurfOcean({
+  swell,
+  bathy,
+  graphicsQuality,
+  proRealism,
+  simTimeRef,
+  simStateRef,
+}: SurfOceanProps) {
   const gl = useThree((s) => s.gl);
   const [ready, setReady] = useState(false);
 
+  const qSpec = QUALITY_SPECS[graphicsQuality];
   const palette = OCEAN_PRESETS[swell.preset];
   const waveClass = useMemo(() => classifyWave(swell, bathy), [swell, bathy]);
   const kin = useMemo(() => getHeroWaveKinematics(swell), [swell]);
@@ -207,6 +264,7 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       bathySlope: uniform(0.062),
       barDepth: uniform(1.15),
       barFocus: uniform(0.55),
+      proRealism: uniform(0),
     }),
     [],
   );
@@ -214,13 +272,13 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
   const detailTex = useMemo(() => makeDetailTexture(512, 3), []);
   useEffect(() => () => detailTex.dispose(), [detailTex]);
 
-  // Full 256x256 3-cascade ThreeGPU OceanFFT for crisp liquid texture everywhere
+  // Scalable ThreeGPU OceanFFT (128x128 2-cascade on Low for Chromebooks -> 256x256 3-cascade on High!)
   const ocean = useMemo(
     () =>
       new OceanFFT(gl, {
         ...FFT_DEFAULTS,
-        resolution: 256,
-        cascadeCount: 3,
+        resolution: qSpec.fftRes,
+        cascadeCount: qSpec.cascades,
         windSpeed: Math.max(palette.windSpeed, 1.0),
         windDirection: 180 + swell.angleDeg,
         fetch: 480,
@@ -233,7 +291,7 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
         foamDecay: 0.08,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [gl],
+    [gl, qSpec.fftRes, qSpec.cascades],
   );
 
   useEffect(() => {
@@ -287,8 +345,12 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const distFromShore = max(float(0), zNode.add(112));
       const baseDepth = distFromShore.mul(float(0.068).add(u.bathySlope.mul(0.52)));
 
-      const barHalfWidthX = float(76).sub(u.barFocus.mul(18));
-      const barHalfWidthZ = clamp(float(28).sub(u.bathySlope.mul(38)), float(18), float(30));
+      const barHalfWidthX = float(76)
+        .sub(u.barFocus.mul(18))
+        .mul(float(1.0).sub(u.proRealism.mul(0.22)));
+      const barHalfWidthZ = clamp(float(28).sub(u.bathySlope.mul(38)), float(18), float(30)).mul(
+        float(1.0).sub(u.proRealism.mul(0.32)),
+      );
 
       // 0: A-Frame
       const zBar0 = float(24).sub(abs(xNode).mul(float(0.58).add(u.barFocus.mul(0.24))));
@@ -361,11 +423,13 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const breakRatio = rawH.div(max(float(0.5), depth));
       const breaking = smoothstep(float(0.65), float(1.45), breakRatio);
 
-      // Smooth shoreline fade + gradual deep-ocean build-up (distant set waves start small & build!)
+      // Smooth shoreline fade + gradual deep-ocean build-up + Pro Mode realistic soft outer shoulders!
       const innerDecay = smoothstep(float(-110), float(-82), zNode);
       const deepBuild = float(0.22).add(float(0.78).mul(float(1.0).sub(smoothstep(float(42), float(220), zNode))));
+      const proShoulderSoft = smoothstep(float(2.9), float(6.8), depth).mul(u.proRealism);
+      const proHeightMult = float(1.0).sub(proShoulderSoft.mul(0.44));
       const coastFade = float(1).sub(smoothstep(float(185), float(320), abs(xNode)));
-      const H = rawH.mul(float(0.18).add(innerDecay.mul(0.82))).mul(deepBuild).mul(coastFade);
+      const H = rawH.mul(float(0.18).add(innerDecay.mul(0.82))).mul(deepBuild).mul(proHeightMult).mul(coastFade);
 
       // Hollow Barrel progression driven by bathymetry shoaling + Iribarren hollowness:
       const steepGain = smoothstep(float(0.1), float(0.9), breaking).mul(
@@ -378,7 +442,9 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
         .mul(coastFade)
         .mul(u.barrelEnabled);
 
-      const frontScale = u.frontWidth.mul(float(1.0).sub(steepGain.mul(0.14)));
+      const frontScale = u.frontWidth
+        .mul(float(1.0).sub(steepGain.mul(0.14)))
+        .mul(float(1.0).add(proShoulderSoft.mul(0.45)));
       const backScale = u.backWidth.mul(1.08);
 
       const sideBlend = smoothstep(float(-5.2), float(5.2), s);
@@ -818,7 +884,7 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
   // Smooth C² non-linear packing puts ~28cm ultra-smooth resolution on the active wave right at the surfer
   // AND ~1m crisp resolution across 3-4 incoming & breaking waves in the periodic swell train!
   const oceanGeom = useMemo(() => {
-    const geom = new PlaneGeometry(2, 2, 300, 300);
+    const geom = new PlaneGeometry(2, 2, qSpec.oceanSegX, qSpec.oceanSegZ);
     const pos = geom.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const xn = pos.getX(i); // [-1, +1]
@@ -829,9 +895,6 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const worldX = Math.sign(xn) * (ax * 195 + ax * ax * ax * ax * ax * 585);
 
       // Multi-wave C² cross-shore packing centered on the active wave (yn = 0):
-      //  - Active wave [-16m, +16m]: ~28cm ultra-smooth hollow tube resolution
-      //  - Adjacent incoming/preceding set waves [-130m, +180m]: ~0.9-1.4m smooth rolling swell crests
-      //  - Far horizon [+180m, +760m]: seamless stretch to the ocean horizon
       const ay = Math.abs(yn);
       let offsetZ: number;
       if (yn >= 0) {
@@ -844,14 +907,13 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
     }
     pos.needsUpdate = true;
     return geom;
-  }, []);
+  }, [qSpec.oceanSegX, qSpec.oceanSegZ]);
 
-  // Multi-Wave 4-Slot Parabolic Barrel Lip Curtain Geometry (slots: -1, 0, +1, +2 in 1 draw call!)
-  // Each slot is 220 × 36 (wx ∈ [-195, +195], v ∈ [0, 1], z = slot) so EVERY breaking wave in the train barrels!
+  // Multi-Wave Parabolic Barrel Lip Curtain Geometry scaled by GraphicsQuality!
   const lipGeom = useMemo(() => {
-    const segX = 220;
-    const segV = 36;
-    const slots = [-1, 0, 1, 2];
+    const segX = qSpec.lipSegX;
+    const segV = qSpec.lipSegV;
+    const slots = qSpec.lipSlots;
     const vertsPerStrip = (segX + 1) * (segV + 1);
     const positions = new Float32Array(slots.length * vertsPerStrip * 3);
     const indices: number[] = [];
@@ -884,7 +946,7 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
     geom.setAttribute("position", new Float32BufferAttribute(positions, 3));
     geom.setIndex(indices);
     return geom;
-  }, []);
+  }, [qSpec.lipSegX, qSpec.lipSegV, qSpec.lipSlots]);
 
   useEffect(() => {
     return () => {
@@ -950,6 +1012,7 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
     u.bathySlope.value = bathy.slope;
     u.barDepth.value = bathy.barDepth;
     u.barFocus.value = bathy.barFocus;
+    u.proRealism.value = proRealism ? 1 : 0;
 
     ocean.evolve(clock.elapsedTime, dt);
 

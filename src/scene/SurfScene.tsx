@@ -9,6 +9,7 @@ import type {
   CatchDifficulty,
   ControlInput,
   GameMode,
+  GraphicsQuality,
   SurferSimState,
   SurferStats,
   SwellConfig,
@@ -26,6 +27,7 @@ interface SurfSceneProps {
   surfer: SurferStats;
   cameraMode: CameraMode;
   catchDifficulty: CatchDifficulty;
+  graphicsQuality: GraphicsQuality;
   gameMode: GameMode;
   showBathyGrid: boolean;
   simPaused?: boolean;
@@ -73,7 +75,7 @@ function SimulationRig({
   simStateRef,
   inputRef,
   onHudSync,
-}: Omit<SurfSceneProps, "showBathyGrid">) {
+}: Omit<SurfSceneProps, "showBathyGrid" | "graphicsQuality">) {
   const { camera } = useThree();
   const waveClass = useMemo(() => classifyWave(swell, bathy), [swell, bathy]);
   const hudAccum = useRef(0);
@@ -186,7 +188,15 @@ function SimulationRig({
 
       const camX = s.x + Math.sin(baseAzimuth) * dist;
       const camZ = s.z - Math.cos(baseAzimuth) * dist;
-      const camWaterY = sampleWaveField(camX, camZ, simTimeRef.current, swell, bathy, waveClass).height;
+      const camWaterY = sampleWaveField(
+        camX,
+        camZ,
+        simTimeRef.current,
+        swell,
+        bathy,
+        waveClass,
+        catchDifficulty === "advanced",
+      ).height;
       desiredPos.set(
         camX,
         Math.max(camWaterY + 1.4, s.y + height + pitch * 9),
@@ -264,11 +274,14 @@ export function SurfScene(props: SurfSceneProps) {
     }
   }, [props.swell.preset]);
 
+  const dprSetting: number | [number, number] =
+    props.graphicsQuality === "low" ? 1 : props.graphicsQuality === "med" ? [1, 1.5] : [1, 2];
+
   return (
     <WebGPUErrorBoundary>
       <Canvas
         camera={{ position: [-84, 4.5, 22], fov: 54, near: 0.2, far: 2000 }}
-        dpr={[1, 2]}
+        dpr={dprSetting}
         style={{ width: "100%", height: "100%", display: "block" }}
       >
         {/* ThreeGPU Atmospheric Sky + Live PMREM Environment IBL */}
@@ -291,6 +304,8 @@ export function SurfScene(props: SurfSceneProps) {
         <SurfOcean
           swell={props.swell}
           bathy={props.bathy}
+          graphicsQuality={props.graphicsQuality}
+          proRealism={props.catchDifficulty === "advanced"}
           simTimeRef={props.simTimeRef}
           simStateRef={props.simStateRef}
         />

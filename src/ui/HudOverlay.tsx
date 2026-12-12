@@ -6,6 +6,7 @@ import type {
   BoardShapeId,
   CameraMode,
   CatchDifficulty,
+  GraphicsQuality,
   OceanPreset,
   SurferSimState,
   SurferStats,
@@ -28,6 +29,8 @@ interface HudOverlayProps {
   setCameraMode: React.Dispatch<React.SetStateAction<CameraMode>>;
   catchDifficulty: CatchDifficulty;
   setCatchDifficulty: React.Dispatch<React.SetStateAction<CatchDifficulty>>;
+  graphicsQuality: GraphicsQuality;
+  setGraphicsQuality: React.Dispatch<React.SetStateAction<GraphicsQuality>>;
   showBathyGrid: boolean;
   setShowBathyGrid: React.Dispatch<React.SetStateAction<boolean>>;
   hudState: SurferSimState;
@@ -77,6 +80,8 @@ export function HudOverlay({
   setCameraMode,
   catchDifficulty,
   setCatchDifficulty,
+  graphicsQuality,
+  setGraphicsQuality,
   showBathyGrid,
   setShowBathyGrid,
   hudState,
@@ -182,21 +187,42 @@ export function HudOverlay({
             </button>
           </div>
 
-          <div className="seg-group" role="group" aria-label="Catch difficulty">
+          <div className="seg-group" role="group" aria-label="Difficulty mode">
             {(
               [
-                { id: "easy", label: "Easy Catch" },
-                { id: "intermediate", label: "Mid Paddle" },
-                { id: "advanced", label: "Pro Timing" },
-              ] as { id: CatchDifficulty; label: string }[]
+                { id: "easy", label: "Easy", tip: "Free-for-all: no lip or roof crashes" },
+                { id: "intermediate", label: "Mid", tip: "Lip crashes active, long rideable waves" },
+                { id: "advanced", label: "Pro", tip: "Realistic soft outer shoulders — tight pocket timing!" },
+              ] as { id: CatchDifficulty; label: string; tip: string }[]
             ).map((lvl) => (
               <button
                 key={lvl.id}
                 type="button"
+                title={lvl.tip}
                 className={`seg-btn ${catchDifficulty === lvl.id ? "active" : ""}`}
                 onClick={() => setCatchDifficulty(lvl.id)}
               >
                 {lvl.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="seg-group" role="group" aria-label="Graphics quality">
+            {(
+              [
+                { id: "low", label: "Low" },
+                { id: "med", label: "Med" },
+                { id: "high", label: "High" },
+              ] as { id: GraphicsQuality; label: string }[]
+            ).map((q) => (
+              <button
+                key={q.id}
+                type="button"
+                title={`Graphics: ${q.label}`}
+                className={`seg-btn ${graphicsQuality === q.id ? "active" : ""}`}
+                onClick={() => setGraphicsQuality(q.id)}
+              >
+                {q.id === "low" ? "GFX Low" : q.label}
               </button>
             ))}
           </div>
@@ -851,6 +877,7 @@ export function HudOverlay({
         <LineupRadar
           swell={swell}
           bathy={bathy}
+          proRealism={catchDifficulty === "advanced"}
           stateRef={simStateRef}
           simTimeRef={simTimeRef}
         />

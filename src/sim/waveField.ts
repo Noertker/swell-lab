@@ -32,6 +32,7 @@ export function getBathymetryDepth(
   x: number,
   z: number,
   bathy: BathymetryConfig,
+  proRealism = false,
 ): number {
   const { shape, slope, barDepth, barFocus } = bathy;
 
@@ -39,10 +40,12 @@ export function getBathymetryDepth(
   // Deeper open channel away from the reef ridge so shoulders stay wide open (ZERO closeouts!)
   const baseDepth = distFromShore * (0.068 + slope * 0.52);
 
-  const barHalfWidthX = 76 - barFocus * 18;
+  const barHalfWidthX = (76 - barFocus * 18) * (proRealism ? 0.78 : 1.0);
   // Broad, ultra-smooth sandbar/reef transition so wave height & face slope glide seamlessly
   // from inside the barrel all the way out onto the open shoulder with ZERO kink or step!
-  const barHalfWidthZ = clamp(28 - slope * 38, 18, 30);
+  // In Pro Mode, tighten the reef contour so the shoulder ahead of the barrel drops off realistically!
+  const barHalfWidthZ =
+    clamp(28 - slope * 38, 18, 30) * (proRealism ? 0.68 : 1.0);
 
   let zBar = 4;
   let ridgeInfluence = 0;
@@ -214,9 +217,10 @@ export function sampleWaveField(
   swell: SwellConfig,
   bathy: BathymetryConfig,
   waveClass?: WaveClassification,
+  proRealism = false,
 ): WaveSample {
   const wc = waveClass ?? classifyWave(swell, bathy);
-  const depth = getBathymetryDepth(x, z, bathy);
+  const depth = getBathymetryDepth(x, z, bathy, proRealism);
   const kin = getHeroWaveKinematics(swell);
 
   const angleRad = (swell.angleDeg * Math.PI) / 180;
@@ -250,9 +254,13 @@ export function sampleWaveField(
 
   // Smooth fade at the dry sandy shoreline AND gradual deep-ocean build-up so distant offshore
   // set waves start as gentle low rolling swells and build smoothly as they approach the reef!
+  // In Pro Mode, shoulders further out in deeper water soften realistically so only the tight
+  // pocket/shoulder right ahead of the barrel stays steep and catchable!
   const innerDecay = smoothstep(-110, -82, z);
   const deepBuild = 0.22 + 0.78 * (1 - smoothstep(42, 220, z));
-  H = H * (0.18 + 0.82 * innerDecay) * deepBuild;
+  const proShoulderSoft = proRealism ? smoothstep(2.9, 6.8, depth) : 0;
+  const proHeightMult = 1.0 - proShoulderSoft * 0.44;
+  H = H * (0.18 + 0.82 * innerDecay) * deepBuild * proHeightMult;
 
   // Steepness & Hollow Barrel curl progression (matches SurfOcean.tsx 1-to-1!)
   const hollowness = clamp((wc.iribarren - 0.35) / 0.85, 0.0, 1.0);
@@ -268,7 +276,8 @@ export function sampleWaveField(
     coastFade;
 
   // ── Smooth Continuous Wave Wall (ZERO kink or pulled-back step between barrel and open shoulder!) ──
-  const frontScale = kin.frontWidthM * (1.0 - 0.14 * steepGain);
+  // In Pro Mode, deeper shoulders widen smoothly so their face slope rolls off into a soft swell!
+  const frontScale = kin.frontWidthM * (1.0 - 0.14 * steepGain) * (1.0 + proShoulderSoft * 0.45);
   const backScale = kin.backWidthM * 1.08;
   const troughAmp = 0.18 * (0.5 + 0.5 * steepGain);
 
@@ -327,8 +336,8 @@ export function sampleWaveField(
 
   // Cross-slope from bathymetry refraction gradient
   const eps = 1.5;
-  const dPlus = getBathymetryDepth(x + eps, z, bathy);
-  const dMinus = getBathymetryDepth(x - eps, z, bathy);
+  const dPlus = getBathymetryDepth(x + eps, z, bathy, proRealism);
+  const dMinus = getBathymetryDepth(x - eps, z, bathy, proRealism);
   const dDepthDx = (dPlus - dMinus) / (2 * eps);
 
   const dHdX = dHdS * dirX - dDepthDx * 0.06 * H * crestCore;
@@ -383,21 +392,27 @@ export function sampleWaveField(
     const approxAhead = Math.max(0, s - 0.8);
     const xCrown = x - dirX * approxAhead;
     const wz0 = activeWaveZ + (xCrown * dirX) / cosSafe;
-    const d0 = getBathymetryDepth(xCrown, wz0, bathy);
+    const d0 = getBathymetryDepth(xCrown, wz0, bathy, proRealism);
     const lag1 = (1 - Math.sqrt(clamp(d0 / 8, 0.14, 1))) * 0.35;
     const wz1 = activeWaveZ + (xCrown * dirX + lag1 + 0.35) / cosSafe;
-    const d1 = getBathymetryDepth(xCrown, wz1, bathy);
+    const d1 = getBathymetryDepth(xCrown, wz1, bathy, proRealism);
     const lag2 = (1 - Math.sqrt(clamp(d1 / 8, 0.14, 1))) * 0.35;
     const wzCrown = activeWaveZ + (xCrown * dirX + lag2 + 0.35) / cosSafe;
 
-    const dCrown = getBathymetryDepth(xCrown, wzCrown, bathy);
+    const dCrown = getBathymetryDepth(xCrown, wzCrown, bathy, proRealism);
     const shoalCrown = clamp(Math.pow(6.8 / Math.max(0.75, dCrown), 0.16), 0.94, 1.36);
     const rawHCrown = swell.height * 1.14 * shoalCrown * periodFactor;
     const breakCrown = smoothstep(0.65, 1.45, rawHCrown / Math.max(0.5, dCrown));
     const innerCrown = smoothstep(-110, -82, wzCrown);
     const deepBuildCrown = 0.22 + 0.78 * (1 - smoothstep(42, 220, wzCrown));
+    const proSoftCrown = proRealism ? smoothstep(2.9, 6.8, dCrown) : 0;
     const coastCrown = 1 - smoothstep(185, 320, Math.abs(xCrown));
-    const HCrown = rawHCrown * (0.18 + 0.82 * innerCrown) * deepBuildCrown * coastCrown;
+    const HCrown =
+      rawHCrown *
+      (0.18 + 0.82 * innerCrown) *
+      deepBuildCrown *
+      (1.0 - proSoftCrown * 0.44) *
+      coastCrown;
     const steepCrown = smoothstep(0.1, 0.9, breakCrown) * (0.35 + 0.65 * hollowness);
     const curlCrown =
       smoothstep(0.24, 0.86, breakCrown) *
@@ -462,8 +477,9 @@ export function getNextApproachingWaveInfo(
   time: number,
   swell: SwellConfig,
   bathy: BathymetryConfig,
+  proRealism = false,
 ): { distM: number; etaSec: number; isSetWave: boolean } {
-  const depth = getBathymetryDepth(x, z, bathy);
+  const depth = getBathymetryDepth(x, z, bathy, proRealism);
   const kin = getHeroWaveKinematics(swell);
 
   const angleRad = (swell.angleDeg * Math.PI) / 180;

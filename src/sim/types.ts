@@ -8,6 +8,8 @@ export type CameraMode = "downline" | "barrel" | "pov";
 
 export type CatchDifficulty = "easy" | "intermediate" | "advanced";
 
+export type GraphicsQuality = "low" | "med" | "high";
+
 export type GameMode = "comp" | "free";
 
 export type CompScreen = "menu" | "ready" | "playing" | "wave_summary" | "podium";

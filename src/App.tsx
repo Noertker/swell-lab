@@ -9,6 +9,7 @@ import type {
   CompScreen,
   ControlInput,
   GameMode,
+  GraphicsQuality,
   SurferSimState,
   SurferStats,
   SwellConfig,
@@ -91,6 +92,7 @@ export function App() {
   const [surfer, setSurfer] = useState<SurferStats>(DEFAULT_SURFER);
   const [cameraMode, setCameraMode] = useState<CameraMode>("downline");
   const [catchDifficulty, setCatchDifficulty] = useState<CatchDifficulty>("intermediate");
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>("high");
   const [showBathyGrid, setShowBathyGrid] = useState(false);
 
   // ── Multiplayer 5-Wave Competition State ──────────────────────────────
@@ -552,6 +554,7 @@ export function App() {
             surfer={surfer}
             cameraMode={cameraMode}
             catchDifficulty={catchDifficulty}
+            graphicsQuality={graphicsQuality}
             gameMode={gameMode}
             showBathyGrid={showBathyGrid}
             simPaused={simPaused}
@@ -577,6 +580,8 @@ export function App() {
           setCameraMode={setCameraMode}
           catchDifficulty={catchDifficulty}
           setCatchDifficulty={setCatchDifficulty}
+          graphicsQuality={graphicsQuality}
+          setGraphicsQuality={setGraphicsQuality}
           showBathyGrid={showBathyGrid}
           setShowBathyGrid={setShowBathyGrid}
           hudState={hudState}
@@ -618,6 +623,8 @@ export function App() {
         onSelectBoardShape={handleSelectCompBoard}
         catchDifficulty={catchDifficulty}
         setCatchDifficulty={setCatchDifficulty}
+        graphicsQuality={graphicsQuality}
+        setGraphicsQuality={setGraphicsQuality}
         onStartComp={handleStartComp}
         onStartFreeSurf={handleStartFreeSurf}
         onDropInReady={handleDropInReady}

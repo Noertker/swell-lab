@@ -896,8 +896,8 @@ body,
 
 .comp-settings-row {
   display: grid;
-  grid-template-columns: 1.25fr 0.9fr 0.9fr;
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
   padding: 10px 12px;
   border-radius: 12px;
   background: rgba(15, 23, 42, 0.52);
@@ -1405,6 +1405,81 @@ body,
   color: #94a3b8;
   text-align: center;
   line-height: 1.3;
+}
+
+.howto-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(14, 165, 233, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.howto-primary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.howto-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 6px;
+  border-radius: 9px;
+  background: rgba(7, 20, 34, 0.62);
+  border: 1px solid rgba(125, 211, 252, 0.18);
+  text-align: center;
+}
+
+.howto-step {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #38bdf8;
+}
+
+.howto-keys {
+  font-size: 11px;
+  color: #f1f5f9;
+  font-weight: 600;
+}
+
+.howto-extra {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 14px;
+  font-size: 11px;
+  color: #cbd5e1;
+  padding-top: 2px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.howto-box kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  margin: 0 1px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #f8fafc;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.diff-note {
+  font-size: 11px;
+  color: #bae6fd;
+  text-align: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(15, 30, 48, 0.58);
+  border: 1px solid rgba(56, 189, 248, 0.2);
 }
 
 .live-heat-scores {
