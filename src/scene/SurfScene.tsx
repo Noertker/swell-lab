@@ -274,8 +274,10 @@ function SimulationRig({
       // Strictly user-selected — never auto-flips when carving or switching spots!
       const dirSign = cameraMode === "right" ? 1 : -1;
       const baseAzimuth = -dirSign * 1.0 + yaw;
-      const dist = 12.2;
-      const height = 3.2;
+      // Pull back & elevate smoothly on XXL 15–30ft swells so the entire towering wave wall stays framed!
+      const bigWaveCam = 1.0 + Math.max(0, swell.height - 3.5) * 0.145;
+      const dist = 12.2 * bigWaveCam;
+      const height = 3.2 + Math.max(0, swell.height - 3.5) * 0.48;
 
       const camX = s.x + Math.sin(baseAzimuth) * dist;
       const camZ = s.z - Math.cos(baseAzimuth) * dist;

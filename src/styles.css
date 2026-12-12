@@ -2355,12 +2355,22 @@ body,
   color: #d1fae5;
 }
 
+.shaping-saved-meta {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+  letter-spacing: 0.04em;
+}
+
 .shaping-saved-list {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  max-height: 76px;
+  max-height: 88px;
   overflow-y: auto;
+  padding-right: 3px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(56, 189, 248, 0.5) transparent;
 }
 
 .shaping-saved-chip {
@@ -2442,15 +2452,36 @@ body,
 }
 
 .ready-custom-grid {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
+  max-height: 118px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(56, 189, 248, 0.55) rgba(15, 23, 42, 0.4);
 }
 
 .ready-custom-btn {
-  flex: 1 1 110px;
-  max-width: 170px;
-  padding: 6px 8px;
+  min-width: 0;
+  padding: 6px 6px;
+}
+
+.ready-custom-btn .ready-board-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-custom-board-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 176px;
+  overflow-y: auto;
+  padding-right: 3px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(56, 189, 248, 0.55) rgba(15, 23, 42, 0.35);
 }
 
 .seg-group-lean {

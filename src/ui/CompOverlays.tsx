@@ -480,7 +480,10 @@ export function CompOverlays({
             </div>
             {customBoards.length > 0 && (
               <div className="ready-custom-quiver">
-                <div className="ready-custom-label">🛠️ MY CUSTOM SHAPED BOARDS</div>
+                <div className="ready-custom-label">
+                  🛠️ MY CUSTOM SHAPED BOARDS ({customBoards.length}
+                  {customBoards.length > 4 ? " · scroll" : ""})
+                </div>
                 <div className="ready-custom-grid">
                   {customBoards.map((cb) => {
                     const isSelected = activeCustomBoardId === cb.id;

@@ -361,15 +361,15 @@ export function HudOverlay({
 
               <div className="control-row">
                 <label>
-                  <span>Swell Height</span>
+                  <span>Swell Height (up to 30 ft XXL)</span>
                   <strong>
-                    {swell.height.toFixed(1)} m ({(swell.height * 3.28).toFixed(0)} ft)
+                    {swell.height.toFixed(1)} m ({Math.round(swell.height * 3.28084)} ft)
                   </strong>
                 </label>
                 <input
                   type="range"
                   min={0.8}
-                  max={4.2}
+                  max={9.2}
                   step={0.1}
                   value={swell.height}
                   onChange={(e) =>
@@ -607,28 +607,31 @@ export function HudOverlay({
                 {customBoards.length > 0 && (
                   <>
                     <div className="section-label" style={{ marginTop: 4 }}>
-                      My Custom Boards
+                      My Custom Boards ({customBoards.length})
+                      {customBoards.length > 4 ? " · scroll" : ""}
                     </div>
-                    {customBoards.map((cb) => (
-                      <button
-                        key={cb.id}
-                        type="button"
-                        className={`board-chip ${activeCustomBoardId === cb.id ? "active" : ""}`}
-                        onClick={() => onSelectCustomBoard(cb)}
-                      >
-                        <span
-                          className="board-swatch"
-                          style={{ background: cb.board.color }}
-                        />
-                        <span className="board-chip-text">
-                          <strong>🛠️ {cb.name}</strong>
-                          <small>
-                            {cb.board.lengthFt.toFixed(1)}&apos; · {Math.round(cb.board.volumeL)}L ·{" "}
-                            {cb.board.tailStyle ?? "squash"} · {cb.board.fins ?? "thruster"}
-                          </small>
-                        </span>
-                      </button>
-                    ))}
+                    <div className="hud-custom-board-list">
+                      {customBoards.map((cb) => (
+                        <button
+                          key={cb.id}
+                          type="button"
+                          className={`board-chip ${activeCustomBoardId === cb.id ? "active" : ""}`}
+                          onClick={() => onSelectCustomBoard(cb)}
+                        >
+                          <span
+                            className="board-swatch"
+                            style={{ background: cb.board.color }}
+                          />
+                          <span className="board-chip-text">
+                            <strong>🛠️ {cb.name}</strong>
+                            <small>
+                              {cb.board.lengthFt.toFixed(1)}&apos; · {Math.round(cb.board.volumeL)}L ·{" "}
+                              {cb.board.tailStyle ?? "squash"} · {cb.board.fins ?? "thruster"}
+                            </small>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </>
                 )}
               </div>

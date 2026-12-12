@@ -103,7 +103,7 @@ export function classifyWave(
   const shoalFactor = clamp(Math.pow(7.2 / Math.max(0.65, bathy.barDepth), 0.28), 1.0, 1.72);
   const breakHeightM = Math.min(
     swell.height * shoalFactor * periodBoost,
-    Math.max(1.2, bathy.barDepth * 2.1 + swell.height * 0.55),
+    Math.max(1.2, bathy.barDepth * 2.1 + swell.height * 1.18),
   );
 
   const breakDepth = Math.max(0.85, bathy.barDepth + 0.35);
@@ -165,12 +165,16 @@ export function classifyWave(
 export function getHeroWaveKinematics(swell: SwellConfig) {
   // Base propagation speed (m/s): slightly gentler in Barrel mode so real rail-carving physics can make exits!
   const barrelSlow = swell.barrelMode === false ? 1.0 : 0.86;
-  const speedMs = clamp((3.6 + (swell.period - 6) * 0.145) * barrelSlow, 3.1, 5.8);
-  // Exact along-travel crest spacing so waves pass any point every `swell.period` seconds!
-  const waveSpacingM = Math.max(speedMs * swell.period, 22);
-  // Half-width of each solitary wave packet (cleanly bounded by waveSpacingM on short windswells)
-  const frontWidthM = Math.min(clamp(4.6 + swell.period * 0.24, 6.0, 9.5), waveSpacingM * 0.22);
-  const backWidthM = Math.min(clamp(9.5 + swell.period * 0.52, 12.5, 20.0), waveSpacingM * 0.32);
+  const bigWaveSpeed = Math.max(0, swell.height - 3.8) * 0.16;
+  const speedMs = clamp((3.6 + (swell.period - 6) * 0.145 + bigWaveSpeed) * barrelSlow, 3.1, 6.8);
+  // Smooth big-wave width scaling ONLY above 3.5m so 15–30ft XXL bombs form broad, towering, surfable walls!
+  const bigWaveSpread = 1.0 + Math.max(0, swell.height - 3.5) * 0.145;
+  const rawFront = clamp(4.6 + swell.period * 0.24, 6.0, 9.5) * bigWaveSpread;
+  const rawBack = clamp(9.5 + swell.period * 0.52, 12.5, 20.0) * bigWaveSpread;
+  // Exact along-travel crest spacing so waves pass every `swell.period` seconds without overlapping on 30ft bombs!
+  const waveSpacingM = Math.max(speedMs * swell.period, 22, (rawFront + rawBack) * 1.48);
+  const frontWidthM = Math.min(rawFront, waveSpacingM * 0.25);
+  const backWidthM = Math.min(rawBack, waveSpacingM * 0.34);
   const startZ = 124;
   const endZ = -114;
   const cycleDist = waveSpacingM;

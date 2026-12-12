@@ -68,7 +68,7 @@ export type SurferPhase =
   | "missed";
 
 export interface SwellConfig {
-  /** Deep-water significant wave height in meters (0.8 - 4.2) */
+  /** Deep-water significant wave height in meters (0.8 - 9.2 / ~3 - 30 ft) */
   height: number;
   /** Swell period in seconds (6 - 20) */
   period: number;

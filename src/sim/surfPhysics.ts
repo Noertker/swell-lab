@@ -1305,18 +1305,20 @@ function stepSurferPhysicsSubstep(
       proRealism ? 15.8 : 14.2,
     );
 
-    // ── True Wave Energy Under the Board (Strictly Pocket-Driven — NO Flats Jet!) ──
+    // ── True Wave Energy Under the Board (Strictly Pocket-Driven — Scales Cleanly to 30ft Bombs!) ──
+    const bigFaceScale = 1.0 + Math.max(0, swell.height - 3.5) * 0.145;
     const sDist = wave.signedDistFromCrest;
     const snappingDown = state.snapPulse > 0.15;
     const inFlats =
       !snappingDown &&
-      (sDist > 6.5 || wave.faceSlopeDeg < 5.2 || wave.crestFactor < 0.06);
+      (sDist > 6.5 * bigFaceScale || wave.faceSlopeDeg < 5.2 || wave.crestFactor < 0.06);
     const onFrontWall =
       snappingDown || (!inFlats && sDist > -0.45 && wave.frontFaceFactor > 0.02);
     const crestPushDropoff = snappingDown ? 1.0 : clamp((sDist + 0.15) / 1.9, 0, 1);
-    // Smooth trough falloff: drifting out past ~3.8m into the flat trough drains wave push,
-    // forcing you to bottom-turn back up into the steep pocket!
-    const troughFalloff = snappingDown ? 1.0 : smoothstep(7.2, 3.6, sDist);
+    // Smooth trough falloff: scales proportionally with wave size so 30ft walls stay powered all the way to the base!
+    const troughFalloff = snappingDown
+      ? 1.0
+      : smoothstep(7.2 * bigFaceScale, 3.6 * bigFaceScale, sDist);
     const shoulderDivisor = clamp(18.5 - boardGlideFactor * 2.5, 15.5, 18.5);
     const shoulderRatio = onFrontWall
       ? clamp((wave.faceSlopeDeg - (minShoulderSlopeDeg - 1.5)) / shoulderDivisor, 0, 1.15)
@@ -1335,9 +1337,8 @@ function stepSurferPhysicsSubstep(
     state.wavePowerPct = Math.round(clamp(pocketEnergy * 88, 0, 100));
 
     // ── Deep Bottom Turn Detection & Combo Timing Meter ───────────────────
-    // Real bottom turns happen at the base of the face (sDist 1.8..6.8m) and redirect drop speed
-    // up the wall to unlock Top Snaps & Lip Airs [A] — they NEVER act like a flat-water jet!
-    const inBottomZone = sDist >= 1.8 && sDist <= 6.8 && wave.frontFaceFactor > -0.02;
+    const inBottomZone =
+      sDist >= 1.8 * bigFaceScale && sDist <= 6.8 * bigFaceScale && wave.frontFaceFactor > -0.02;
     const committedCarve = Math.abs(state.railLean) > 0.42 && state.speedMs > 3.2;
     const doingBottomTurn = inBottomZone && committedCarve && !snappingDown;
 

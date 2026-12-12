@@ -267,7 +267,13 @@ export function ShapingRoomOverlay({
               </button>
             </div>
             {customBoards.length > 0 && (
-              <div className="shaping-saved-list">
+              <>
+                {customBoards.length > 4 && (
+                  <div className="shaping-saved-meta">
+                    Saved Quiver ({customBoards.length} · scroll)
+                  </div>
+                )}
+                <div className="shaping-saved-list">
                 {customBoards.map((cb) => {
                   const isSel = activeCustomBoardId === cb.id;
                   return (
@@ -303,7 +309,8 @@ export function ShapingRoomOverlay({
                     </div>
                   );
                 })}
-              </div>
+                </div>
+              </>
             )}
           </div>
 

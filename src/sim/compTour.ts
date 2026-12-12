@@ -36,18 +36,35 @@ export const SURF_BREAK_PRESETS: SurfBreakPreset[] = [
   {
     id: "mavericks",
     name: "Mavericks",
-    subtitle: "Heavy Big-Wave Right",
+    subtitle: "XXL Big-Wave Right",
     location: "Half Moon Bay, CA",
     icon: "🏔️",
-    swell: { height: 3.4, period: 17, angleDeg: 10, preset: "storm", wind: 88, barrelMode: true },
+    swell: { height: 5.5, period: 18, angleDeg: 10, preset: "storm", wind: 85, barrelMode: true },
     bathy: { shape: "right-point", slope: 0.098, barDepth: 0.9, barFocus: 0.68 },
     waveScience:
-      "Deep-ocean long-period groundswell hits a sudden underwater rock shelf, shoaling fast into a massive, speeding right barrel.",
+      "Deep-ocean 18s North Pacific groundswell slams a sudden underwater rock shelf, jacking up into a towering XXL right bomb.",
     recommendedBoards: ["gun", "shortboard"],
     recommendedLabel: "Step-Up / Shortboard",
-    heightJitter: 0.4,
+    heightJitter: 0.65,
     periodJitter: 2,
     angleJitter: 6,
+    windJitter: 18,
+  },
+  {
+    id: "jaws",
+    name: "Jaws (Peʻahi)",
+    subtitle: "30ft Monster Barrel",
+    location: "Maui, HI",
+    icon: "🌋",
+    swell: { height: 8.8, period: 19, angleDeg: 12, preset: "tropical", wind: 55, barrelMode: true },
+    bathy: { shape: "right-point", slope: 0.096, barDepth: 0.94, barFocus: 0.66 },
+    waveScience:
+      "Massive 19s deep-ocean energy hits Maui's outer underwater ridge, building a monumental 30-foot cathedral barrel — grab a Step-Up!",
+    recommendedBoards: ["gun"],
+    recommendedLabel: "Big-Wave Step-Up",
+    heightJitter: 0.4,
+    periodJitter: 1,
+    angleJitter: 4,
     windJitter: 18,
   },
   {
@@ -228,7 +245,7 @@ function jitterPreset(tpl: SurfBreakPreset): CompRoundBreak {
   const dA = Math.round((Math.random() * 2 - 1) * tpl.angleJitter);
   const dW = Math.round((Math.random() * 2 - 1) * tpl.windJitter);
 
-  const height = Number(clamp(tpl.swell.height + dH, 1.3, 3.9).toFixed(2));
+  const height = Number(clamp(tpl.swell.height + dH, 1.3, 9.2).toFixed(2));
   const period = clamp(tpl.swell.period + dP, 8, 19);
   const angleDeg = clamp(tpl.swell.angleDeg + dA, -24, 24);
   const wind = clamp((tpl.swell.wind ?? 70) + dW, 0, 100);
