@@ -23,6 +23,7 @@ export interface RideMetricsInput {
   floaters: number;
   pumps: number;
   barrelTimeSec: number;
+  barrelTakeoff?: boolean;
   endReason: "completed" | "peeled" | "shoulder" | "wipeout";
 }
 
@@ -48,6 +49,7 @@ export function evaluateWaveScore(
       floaters: 0,
       pumps: 0,
       barrelTimeSec: 0,
+      barrelTakeoff: false,
       endReason: "wipeout",
       lengthPts: 0,
       speedPts: 0,
@@ -70,7 +72,7 @@ export function evaluateWaveScore(
     (input.topSnaps > 0 ? 1 : 0) +
     (input.cutbacks > 0 ? 1 : 0) +
     (input.floaters > 0 ? 1 : 0) +
-    (input.barrelTimeSec >= 0.4 ? 1 : 0);
+    (input.barrelTimeSec >= 0.4 || input.barrelTakeoff ? 1 : 0);
   const varietyMult =
     distinctTypes >= 4 ? 1.28 : distinctTypes === 3 ? 1.18 : distinctTypes === 2 ? 1.08 : 1.0;
 
@@ -87,8 +89,9 @@ export function evaluateWaveScore(
       varietyMult,
   );
 
-  // 4) Barrel / Tube Time (1,350 pts per second inside the hollow barrel!)
-  const barrelPts = Math.round(input.barrelTimeSec * 1350);
+  // 4) Barrel / Tube Time (1,350 pts/sec inside tube) + High-Commitment Barrel Takeoff Bonus (+2,200 pts)!
+  const barrelTakeoffBonus = input.barrelTakeoff ? 2200 : 0;
+  const barrelPts = Math.round(input.barrelTimeSec * 1350 + barrelTakeoffBonus);
 
   // Clean finish bonus when exiting cleanly; 45% penalty if knocked off by the barrel lip mid-ride!
   const finishBonus = input.endReason === "completed" && input.rideDistanceM > 25 ? 250 : 0;
@@ -103,6 +106,10 @@ export function evaluateWaveScore(
     highlight = "Knocked off by the barrel lip! Make the exit for full points!";
   } else if (judgeScore >= 9.5) {
     highlight = "PERFECT-RANGE RIDE! Legendary tube & power surfing!";
+  } else if (input.barrelTakeoff && input.barrelTimeSec >= 0.8) {
+    highlight = `INSANE BARREL TAKEOFF + ${input.barrelTimeSec.toFixed(1)}s deep tube!`;
+  } else if (input.barrelTakeoff) {
+    highlight = `HIGH-COMMITMENT BARREL TAKEOFF! (+2,200 bonus)`;
   } else if (input.barrelTimeSec >= 1.2 && input.topSnaps > 0) {
     highlight = `Deep ${input.barrelTimeSec.toFixed(1)}s barrel + lip snap combo!`;
   } else if (input.barrelTimeSec >= 0.8) {
@@ -135,6 +142,7 @@ export function evaluateWaveScore(
     floaters: input.floaters,
     pumps: input.pumps,
     barrelTimeSec: Number(input.barrelTimeSec.toFixed(1)),
+    barrelTakeoff: Boolean(input.barrelTakeoff),
     endReason: input.endReason,
     lengthPts,
     speedPts,

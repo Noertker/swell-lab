@@ -26,6 +26,7 @@ export interface WaveScoreBreakdown {
   floaters: number;
   pumps: number;
   barrelTimeSec: number;
+  barrelTakeoff?: boolean;
   endReason: "completed" | "peeled" | "shoulder" | "wipeout";
   // Component points breakdown
   lengthPts: number;
@@ -260,6 +261,7 @@ export interface SurferSimState {
   rideFloaters: number;
   ridePumps: number;
   rideBarrelSec: number;
+  rideBarrelTakeoff: boolean;
   inBottomTurnCounted: boolean;
   cutbackPeakHeadingRad: number;
   cutbackCooldownSec: number;

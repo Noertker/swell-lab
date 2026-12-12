@@ -395,7 +395,15 @@ export function CompOverlays({
             <div className="score-stat-box">
               <span>BARREL TIME</span>
               <strong>{wave.barrelTimeSec}s</strong>
-              <small>{wave.barrelPts > 0 ? "shacked!" : "open face"}</small>
+              <small>
+                {wave.barrelTakeoff
+                  ? wave.barrelTimeSec > 0.2
+                    ? "🔥 takeoff + tube!"
+                    : "🔥 barrel takeoff!"
+                  : wave.barrelPts > 0
+                    ? "shacked!"
+                    : "open face"}
+              </small>
             </div>
           </div>
 

@@ -332,6 +332,7 @@ export function createInitialSurferState(bathy: BathymetryConfig): SurferSimStat
     rideFloaters: 0,
     ridePumps: 0,
     rideBarrelSec: 0,
+    rideBarrelTakeoff: false,
     inBottomTurnCounted: false,
     cutbackPeakHeadingRad: 0,
     cutbackCooldownSec: 0,
@@ -993,6 +994,7 @@ export function stepSurferPhysics(
       floaters: state.rideFloaters,
       pumps: state.ridePumps,
       barrelTimeSec: state.rideBarrelSec,
+      barrelTakeoff: state.rideBarrelTakeoff,
       endReason: "peeled",
     });
     state.rideScore = liveEval.totalPoints;
@@ -1065,6 +1067,7 @@ export function stepSurferPhysics(
         floaters: state.rideFloaters,
         pumps: state.ridePumps,
         barrelTimeSec: state.rideBarrelSec,
+        barrelTakeoff: state.rideBarrelTakeoff,
         endReason: "wipeout",
       });
       state.lastCompletedWave = breakdown;
@@ -1122,6 +1125,7 @@ export function stepSurferPhysics(
         floaters: state.rideFloaters,
         pumps: state.ridePumps,
         barrelTimeSec: state.rideBarrelSec,
+        barrelTakeoff: state.rideBarrelTakeoff,
         endReason,
       });
       state.lastCompletedWave = breakdown;
@@ -1303,6 +1307,14 @@ export function stepSurferPhysics(
     state.rideFloaters = 0;
     state.ridePumps = 0;
     state.rideBarrelSec = 0;
+    // Huge bonus for high-commitment Barrel Takeoff (popping up directly underneath the pitching barrel roof!)
+    const poppedInBarrel =
+      swell.barrelMode !== false &&
+      !wave.barrelLipHitZone &&
+      (wave.barrelLipHeightM !== null || wave.curl >= 0.45) &&
+      wave.signedDistFromCrest >= 0.1 &&
+      wave.signedDistFromCrest <= 7.4;
+    state.rideBarrelTakeoff = poppedInBarrel;
     state.inBottomTurnCounted = false;
     state.cutbackPeakHeadingRad = state.headingRad;
     state.cutbackCooldownSec = 0.6;
@@ -1312,7 +1324,9 @@ export function stepSurferPhysics(
     state.pumpBoostMeter = 0;
     state.lastPumpTimeSec = time;
     const diffMult = catchDifficulty === "advanced" ? 1.5 : catchDifficulty === "intermediate" ? 1.15 : 1.0;
-    state.rideScore = Math.round((100 + wave.faceSlopeDeg * 6 + takeoffAngleAbs * 2) * diffMult);
+    state.rideScore =
+      Math.round((100 + wave.faceSlopeDeg * 6 + takeoffAngleAbs * 2) * diffMult) +
+      (poppedInBarrel ? 2200 : 0);
     state.maxRideSpeedMs = Math.max(state.speedMs, wave.phaseSpeed * 0.85);
 
     const rPopFwdX = Math.sin(state.headingRad);
@@ -1321,9 +1335,17 @@ export function stepSurferPhysics(
     const dropBoost = Math.max(state.speedMs + 0.55, wave.phaseSpeed * 0.68 + slopeDropSpeed * 0.65);
     state.vx = rPopFwdX * dropBoost;
     state.vz = rPopFwdZ * dropBoost;
-    state.banner = `POPPED UP! (${Math.round(state.takeoffAngleDeg)}° ANGLE)`;
-    state.feedbackNote = `Carve ←/→ to PUMP speed · Hold SPACE to STALL & pull into the barrel · Reverse ←/→ at the lip to SNAP!`;
-    state.sprayIntensity = 0.75;
+    if (poppedInBarrel) {
+      state.maneuverBanner = "🔥 BARREL TAKEOFF! +2,200";
+      state.maneuverTimer = 1.9;
+      state.banner = "🔥 BARREL TAKEOFF! +2,200";
+      state.feedbackNote = `High-commitment pop-up right inside the barrel! Hold your line and shoot out the open end for full points!`;
+      state.sprayIntensity = 1.0;
+    } else {
+      state.banner = `POPPED UP! (${Math.round(state.takeoffAngleDeg)}° ANGLE)`;
+      state.feedbackNote = `Carve ←/→ to PUMP speed · Hold SPACE to STALL & pull into the barrel · Reverse ←/→ at the lip to SNAP!`;
+      state.sprayIntensity = 0.75;
+    }
     return state;
   }
 
