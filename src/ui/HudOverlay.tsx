@@ -834,6 +834,9 @@ export function HudOverlay({
               <kbd>SPACE</kbd> / <kbd>↑</kbd> Pop Up
             </span>
             <span>
+              <kbd>D</kbd> Duck Dive
+            </span>
+            <span>
               <kbd>R</kbd> Fresh Wave
             </span>
           </div>

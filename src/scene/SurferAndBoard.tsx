@@ -235,8 +235,9 @@ export function SurferAndBoard({
       rightActive ? s.strokePulse : 0,
       Math.min(1, dt * 14),
     );
-    const lStroke = leftStrokePhaseRef.current;
-    const rStroke = rightStrokePhaseRef.current;
+    const lStroke = s.duckDiveDepth > 0.1 ? 0 : leftStrokePhaseRef.current;
+    const rStroke = s.duckDiveDepth > 0.1 ? 0 : rightStrokePhaseRef.current;
+    const dd = Math.min(1, s.duckDiveDepth / 1.1) * (1 - smoothSb);
 
     // Surfer root orientation on board deck:
     // Prone: aligned straight down the stringer (yaw = 0, centered over buoyancy sweet spot z = 0.06)
@@ -292,7 +293,8 @@ export function SurferAndBoard({
     // toward the wave wall to project power straight up toward the lip!
     if (spineRef.current) {
       const breathe = Math.sin(clock.elapsedTime * 2.2) * 0.03;
-      const proneArch = -1.34 + (s.isBursting ? 0.08 : 0) + breathe;
+      // Tuck chest tight & flat to the deck during Duck Dive!
+      const proneArch = -1.34 + (s.isBursting ? 0.08 : 0) - dd * 0.22 + breathe;
       // Frontside BT: deep forward chest-over-toes hinge (-0.68 rad) leaning into wave!
       // Backside BT: athletic forward crouch (-0.42 rad) while hips lean heelside & shoulders open into wave!
       const standHinge = -0.22 - pumpSquat * 0.18 - frontsideBT * 0.46 - backsideBT * 0.22;
@@ -341,8 +343,9 @@ export function SurferAndBoard({
     if (rightThighRef.current && rightShinRef.current) {
       // Back leg (planted dead-center on tail traction pad): drop-knee compression drives rail & fins!
       rightThighRef.current.rotation.order = "ZXY";
+      // Back knee drives onto the tail pad during Duck Dive to sink the board under the lip!
       rightThighRef.current.rotation.x = lerp(
-        -1.5 - kick * 0.4,
+        -1.5 - kick * 0.4 + dd * 0.65,
         0.52 + pumpSquat * 0.28 + bt * 0.56,
         smoothSb,
       );
@@ -350,7 +353,7 @@ export function SurferAndBoard({
       rightThighRef.current.rotation.y = lerp(0, 0.14 + frontsideBT * 0.28 + backsideBT * 0.12, smoothSb);
 
       rightShinRef.current.rotation.x = lerp(
-        0.24 + Math.max(0, -kick),
+        0.24 + Math.max(0, -kick) - dd * 0.95,
         -0.92 - pumpSquat * 0.5 - bt * 0.98,
         smoothSb,
       );
@@ -359,9 +362,10 @@ export function SurferAndBoard({
 
     // ── 2-Segment Arms (Inside Hand Drops Low to Graze Wave Face; Lead Arm Points to Lip!) ──
     if (leftUpperArmRef.current && leftForearmRef.current) {
-      const proneShoulderX = 0.65 + lStroke * 1.65;
-      const proneShoulderZ = -0.34 - lStroke * 0.32;
-      const proneElbowX = 0.72 + lStroke * 0.38;
+      // During Duck Dive, both arms brace firmly down onto the rails to sink the nose!
+      const proneShoulderX = 0.65 + lStroke * 1.65 + dd * 0.55;
+      const proneShoulderZ = -0.34 - lStroke * 0.32 + dd * 0.16;
+      const proneElbowX = 0.72 + lStroke * 0.38 - dd * 0.45;
 
       // Frontside BT: leading left arm reaches forward & UP pointing toward the lip section!
       // Backside BT: leading left arm drops low toward the inside left rail / wave wall!
@@ -376,9 +380,9 @@ export function SurferAndBoard({
     }
 
     if (rightUpperArmRef.current && rightForearmRef.current) {
-      const proneShoulderX = 0.65 + rStroke * 1.65;
-      const proneShoulderZ = 0.34 + rStroke * 0.32;
-      const proneElbowX = 0.72 + rStroke * 0.38;
+      const proneShoulderX = 0.65 + rStroke * 1.65 + dd * 0.55;
+      const proneShoulderZ = 0.34 + rStroke * 0.32 - dd * 0.16;
+      const proneElbowX = 0.72 + rStroke * 0.38 - dd * 0.45;
 
       // Frontside BT: trailing/inside right hand drops LOW & extends forward to skim/graze the glassy wave face!
       // Barrel Stall (Hold SPACE): trailing hand reaches straight into the glassy wave wall for a classic hand-drag stall!

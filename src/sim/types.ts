@@ -179,6 +179,7 @@ export interface ControlInput {
   spacePressTimeMs: number;
   spaceReleaseTimeMs: number;
   popupTriggerCount: number;
+  duckDiveTriggerCount: number;
 }
 
 export interface SurferSimState {
@@ -267,6 +268,13 @@ export interface SurferSimState {
   inBarrel: boolean;
   /** Smooth 0..1 barrel-stall intensity (Hold SPACE or ↓ while riding to hand-drag & stall!) */
   stallBlend: number;
+  /** Remaining duration (seconds) of an active Duck Dive under the lip */
+  duckDiveTimer: number;
+  /** Current submersion depth (meters below wave surface) during Duck Dive */
+  duckDiveDepth: number;
+  /** Short recovery cooldown (seconds) before next Duck Dive */
+  duckDiveCooldown: number;
+  lastDuckDiveTriggerCount: number;
   /** Incremented whenever a wave ride ends or wipes out so Comp Mode captures the exact breakdown */
   lastCompletedWaveId: number;
   lastCompletedWave: WaveScoreBreakdown | null;

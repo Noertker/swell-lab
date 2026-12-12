@@ -128,6 +128,7 @@ export function App() {
     spacePressTimeMs: 0,
     spaceReleaseTimeMs: 0,
     popupTriggerCount: 0,
+    duckDiveTriggerCount: 0,
   });
 
   const handleResetLineup = useCallback(() => {
@@ -161,9 +162,12 @@ export function App() {
     s.activePaddleSec = 0;
     s.inBarrel = false;
     s.stallBlend = 0;
+    s.duckDiveTimer = 0;
+    s.duckDiveDepth = 0;
+    s.duckDiveCooldown = 0;
     s.banner = "WAVE LAUNCHED — PADDLE INTO POSITION!";
     s.feedbackNote =
-      "Paddle freely anywhere (←/→ steer 360° · ↑ cruise · SPACE stroke/burst) · Meet the wave & pop up!";
+      "Paddle freely anywhere (←/→ steer 360° · ↑ cruise · SPACE burst · D duck dive) · Meet the wave & pop up!";
     // Launch a fresh single Hero Wave cleanly ~34m offshore so you can paddle to meet it!
     simTimeRef.current = getWaveLaunchTime(bathy, swell);
     setHudState({ ...s });
@@ -322,7 +326,10 @@ export function App() {
       }
 
       if (code === "ArrowLeft" || code === "KeyA") inp.left = true;
-      if (code === "ArrowRight" || code === "KeyD") inp.right = true;
+      if (code === "ArrowRight") inp.right = true;
+      if (code === "KeyD" && !e.repeat) {
+        inp.duckDiveTriggerCount += 1;
+      }
       if (code === "ArrowUp" || code === "KeyW") {
         if (!inp.up && simStateRef.current.phase === "popup_ready") {
           inp.popupTriggerCount += 1;
@@ -356,7 +363,7 @@ export function App() {
       const code = e.code;
       const inp = inputRef.current;
       if (code === "ArrowLeft" || code === "KeyA") inp.left = false;
-      if (code === "ArrowRight" || code === "KeyD") inp.right = false;
+      if (code === "ArrowRight") inp.right = false;
       if (code === "ArrowUp" || code === "KeyW") inp.up = false;
       if (code === "ArrowDown" || code === "KeyS") inp.down = false;
       if (code === "Space") {

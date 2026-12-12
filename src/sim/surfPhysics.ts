@@ -337,6 +337,10 @@ export function createInitialSurferState(bathy: BathymetryConfig): SurferSimStat
     lipHitExposureSec: 0,
     inBarrel: false,
     stallBlend: 0,
+    duckDiveTimer: 0,
+    duckDiveDepth: 0,
+    duckDiveCooldown: 0,
+    lastDuckDiveTriggerCount: 0,
     lastCompletedWaveId: 0,
     lastCompletedWave: null,
   };
@@ -454,11 +458,14 @@ export function stepSurferPhysics(
   const metrics = calculatePaddleMetrics(board, surfer);
   const spec = BOARD_PRESETS[board.shape];
 
-  // Detect discrete spacebar tap & explicit popup triggers
+  // Detect discrete spacebar tap, popup, and Duck Dive (D) triggers
   const newSpaceTap = input.spacePressCount > state.lastSpacePressCount;
   state.lastSpacePressCount = input.spacePressCount;
   const newPopupTrigger = input.popupTriggerCount > state.lastPopupTriggerCount;
   state.lastPopupTriggerCount = input.popupTriggerCount;
+  const newDuckDiveTrigger = input.duckDiveTriggerCount > state.lastDuckDiveTriggerCount;
+  state.lastDuckDiveTriggerCount = input.duckDiveTriggerCount;
+  state.duckDiveCooldown = Math.max(0, state.duckDiveCooldown - clampedDt);
 
   // Sample exact periodic swell-train wave surface under surfer
   const hero = getHeroWaveState(time, swell, state.x, state.z);
@@ -505,6 +512,8 @@ export function stepSurferPhysics(
     state.standBlend = Math.max(0, state.standBlend - clampedDt * 3.5);
     state.inBarrel = false;
     state.stallBlend = 0;
+    state.duckDiveTimer = 0;
+    state.duckDiveDepth = 0;
     state.stamina = Math.min(100, state.stamina + clampedDt * 22);
     state.isBursting = false;
     state.sprayIntensity = state.phase === "wipeout" ? Math.max(0, state.recoveryTimer * 0.4) : 0;
@@ -1134,10 +1143,54 @@ export function stepSurferPhysics(
     return state;
   }
 
-  // ── WAITING / PADDLING / POPUP_READY PHASES (360° FREE-OCEAN PADDLING!) ──
+  // ── WAITING / PADDLING / POPUP_READY PHASES (360° FREE-OCEAN PADDLING + DUCK DIVE!) ──
   state.inBarrel = false;
   state.stallBlend = 0;
   state.standBlend = Math.max(0, state.standBlend - clampedDt * 4.5);
+
+  const DUCK_DIVE_DURATION = 1.35;
+  const duckDiveStaminaCost = clamp(10 + board.volumeL * 0.18, 12, 26);
+
+  if (newDuckDiveTrigger && state.duckDiveTimer <= 0 && state.duckDiveCooldown <= 0) {
+    if (state.stamina >= 8) {
+      state.stamina = Math.max(0, state.stamina - duckDiveStaminaCost);
+      state.duckDiveTimer = DUCK_DIVE_DURATION;
+      state.duckDiveCooldown = DUCK_DIVE_DURATION + 0.35;
+      state.catchProgress = 0;
+      state.isBursting = false;
+      state.lipHitExposureSec = 0;
+      state.sprayIntensity = 0.85;
+      const ddFwdX = Math.sin(state.headingRad);
+      const ddFwdZ = -Math.cos(state.headingRad);
+      state.vx += ddFwdX * 1.15;
+      state.vz += ddFwdZ * 1.15;
+      if (state.phase === "popup_ready") state.phase = "paddling";
+    } else {
+      state.maneuverBanner = "TOO TIRED TO DUCK DIVE — RECOVER STAMINA!";
+      state.maneuverTimer = 1.2;
+    }
+  }
+
+  const isDuckDiving = state.duckDiveTimer > 0;
+  let duckDivePitchOffset = 0;
+  if (isDuckDiving) {
+    state.duckDiveTimer = Math.max(0, state.duckDiveTimer - clampedDt);
+    const p = clamp(1 - state.duckDiveTimer / DUCK_DIVE_DURATION, 0, 1);
+    const maxDiveDepth = clamp(1.55 - (board.volumeL - 28) * 0.008, 1.05, 1.55);
+    state.duckDiveDepth = Math.pow(Math.sin(p * Math.PI), 0.85) * maxDiveDepth;
+    // Phase 1 (0..0.35): push nose sharply DOWN (-35°) -> Phase 2 (0.35..0.7): glide flat deep under wave
+    // -> Phase 3 (0.7..1.0): nose rockets UP (+28°) popping cleanly out the back!
+    if (p < 0.35) {
+      duckDivePitchOffset = -0.62 * Math.sin((p / 0.35) * Math.PI * 0.5);
+    } else if (p < 0.7) {
+      duckDivePitchOffset = -0.62 * (1 - (p - 0.35) / 0.35);
+    } else {
+      duckDivePitchOffset = 0.48 * Math.sin(((p - 0.7) / 0.3) * Math.PI);
+    }
+    if (p > 0.85) state.sprayIntensity = Math.max(state.sprayIntensity, 0.7);
+  } else {
+    state.duckDiveDepth = Math.max(0, state.duckDiveDepth - clampedDt * 5.0);
+  }
 
   // Full 360° steering with ←/→ so you can paddle out to the lineup (+Z), along the reef (±X),
   // or turn shoreward (-Z) to hunt and catch any wave anywhere in the ocean!
@@ -1242,13 +1295,17 @@ export function stepSurferPhysics(
   }
 
   // ── Paddling: ↑ Cruise Paddle, Tap SPACE for Strong Strokes, Hold SPACE for Burst Power ──
-  const canBurst = input.spaceDown && state.spaceHoldSec >= BURST_HOLD_THRESHOLD_SEC && state.stamina > 1;
+  const canBurst =
+    !isDuckDiving &&
+    input.spaceDown &&
+    state.spaceHoldSec >= BURST_HOLD_THRESHOLD_SEC &&
+    state.stamina > 1;
   state.isBursting = canBurst;
 
   let paddleThrust = 0;
   let targetTopSpeed = metrics.cruiseSpeedMs;
 
-  if (newSpaceTap && state.stamina > 2) {
+  if (!isDuckDiving && newSpaceTap && state.stamina > 2) {
     // Crisp discrete freestyle stroke impulse from tapping Spacebar!
     state.strokeSide = state.strokeSide === 1 ? -1 : 1;
     state.strokePulse = 1.0;
@@ -1277,7 +1334,7 @@ export function stepSurferPhysics(
     }
     state.sprayIntensity = 0.85;
     if (state.phase === "waiting") state.phase = "paddling";
-  } else if (input.up && state.stamina > 1) {
+  } else if (!isDuckDiving && input.up && state.stamina > 1) {
     // Smooth continuous CRUISE PADDLE along surfboard nose direction (free ocean exploration & positioning!)
     targetTopSpeed = metrics.cruiseSpeedMs * 0.94;
     paddleThrust = metrics.burstAccelMs2 * 0.78;
@@ -1298,9 +1355,11 @@ export function stepSurferPhysics(
     if (input.down) {
       paddleThrust = -2.2;
     }
-    // Stamina recovers cleanly when resting between sets
-    const recRate = input.spaceDown ? 2.0 : 12 + surfer.stamina * 0.14;
-    state.stamina = Math.min(100, state.stamina + recRate * clampedDt);
+    // Stamina recovers cleanly when resting between sets (paused while actively submerged in a Duck Dive)
+    if (!isDuckDiving) {
+      const recRate = input.spaceDown ? 2.0 : 12 + surfer.stamina * 0.14;
+      state.stamina = Math.min(100, state.stamina + recRate * clampedDt);
+    }
     state.sprayIntensity = Math.max(0, state.sprayIntensity - clampedDt * 2.5);
   }
 
@@ -1428,18 +1487,25 @@ export function stepSurferPhysics(
     wc,
     state.rollRad,
   );
-  state.y = floatPose.y;
+  state.y = floatPose.y - state.duckDiveDepth;
   state.speedMs = Math.hypot(state.vx, state.vz);
 
-  // Visual pitch & roll matching wave surface + tail-in-water trim
+  // Visual pitch & roll matching wave surface + tail-in-water trim + Duck Dive plunge/pop-out pitch!
   const targetRoll = (input.right ? 0.14 : input.left ? -0.14 : 0) + state.strokePulse * state.strokeSide * 0.09;
-  state.pitchRad += (floatPose.targetPitch - state.pitchRad) * Math.min(1, clampedDt * 8);
+  const targetPaddlePitch = isDuckDiving ? duckDivePitchOffset : floatPose.targetPitch;
+  state.pitchRad += (targetPaddlePitch - state.pitchRad) * Math.min(1, clampedDt * (isDuckDiving ? 14 : 8));
   state.rollRad += (targetRoll - state.rollRad) * Math.min(1, clampedDt * 8);
 
-  // ── Barrel Lip Crash While Waiting / Paddling! ────────────────────────
-  // If the falling barrel lip curtain lands on you while waiting or paddling (any heading!),
-  // it immediately crashes and knocks you off the board!
-  if (swell.barrelMode !== false && wave.barrelLipHitZone) {
+  // ── Barrel Lip Crash While Waiting / Paddling (Duck Dive D passes cleanly UNDER the lip!) ──
+  // If submerged in a Duck Dive (`duckDiveDepth > 0.22m`), the crashing barrel lip passes harmlessly overhead!
+  const safeUnderLip = state.duckDiveDepth > 0.22;
+  if (safeUnderLip) {
+    state.lipHitExposureSec = 0;
+    if (wave.barrelLipHitZone || (swell.barrelMode !== false && wave.curl > 0.45 && Math.abs(wave.signedDistFromCrest) < 7.5)) {
+      state.maneuverBanner = "🤿 CLEAN DUCK DIVE UNDER THE LIP!";
+      state.maneuverTimer = 1.15;
+    }
+  } else if (swell.barrelMode !== false && wave.barrelLipHitZone) {
     state.lipHitExposureSec += clampedDt;
     if (state.lipHitExposureSec >= 0.08) {
       // In Comp Mode, only count as a scored wipeout wave if you were actively attempting a takeoff
@@ -1493,6 +1559,7 @@ export function stepSurferPhysics(
   const popupThreshold = catchDifficulty === "easy" ? 0.42 : catchDifficulty === "intermediate" ? 0.58 : 0.72;
 
   const inCatchZone =
+    !isDuckDiving &&
     onFrontFace &&
     waveAlignDot >= minAlign &&
     wave.faceSlopeDeg >= minSlope &&
@@ -1565,7 +1632,11 @@ export function stepSurferPhysics(
     }
 
     if (state.phase === "waiting" || state.phase === "paddling") {
-      if (waveAlignDot < -0.25) {
+      if (state.maneuverTimer > 0 && state.maneuverBanner) {
+        state.banner = state.maneuverBanner;
+      } else if (isDuckDiving) {
+        state.banner = "🤿 DUCK DIVING UNDER THE WAVE!";
+      } else if (waveAlignDot < -0.25) {
         state.banner = state.isBursting
           ? "BURST PADDLING OUT TO THE LINEUP!"
           : input.up || state.speedMs > 0.6
