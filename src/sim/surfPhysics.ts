@@ -719,7 +719,7 @@ export function stepSurferPhysics(
 
     let snapSpeedBoost = 0;
 
-    if (inLipZone && (climbingTowardLip || state.lipWindowSec > 0)) {
+    if (!inMidAirNow && inLipZone && (climbingTowardLip || state.lipWindowSec > 0)) {
       state.lipWindowSec += clampedDt;
       if (state.lipClimbDir === 0 && headingAbs > 0.35) {
         state.lipClimbDir = state.headingRad >= 0 ? 1 : -1;
@@ -1035,6 +1035,10 @@ export function stepSurferPhysics(
       state.airRollTweak = 0;
       state.airBufferSec = 0;
       state.bottomTurnPower = 0;
+      state.snapPulse = 0;
+      state.lipWindowSec = 0;
+      state.lipClimbDir = 0;
+      state.floaterSec = 0;
       state.stamina = Math.max(0, state.stamina - 8);
       state.sprayIntensity = 0.95;
 
@@ -1052,12 +1056,14 @@ export function stepSurferPhysics(
       state.airHeightM += state.airVy * clampedDt;
       state.airPeakHeightM = Math.max(state.airPeakHeightM, state.airHeightM);
 
-      // Gentle continuous lip-projection carry (no sudden frame-1 velocity kick!) so natural momentum
-      // arcs smoothly out over the transition and lands cleanly back on the face.
+      // Smooth continuous lip-projection carry in the wave's moving frame (ZERO frame-1 snap,
+      // yet ramps smoothly over ~0.18s so even steep 105° climbs project cleanly out in front
+      // of the crest and stomp right into the mid-face transition!)
       const curAirCross = state.vx * waveDirX + state.vz * waveDirZ;
-      const targetAirCross = wave.phaseSpeed * 1.1;
+      const targetAirCross =
+        wave.phaseSpeed * 1.42 + (input.up ? 0.9 : input.down ? -0.7 : 0);
       if (curAirCross < targetAirCross) {
-        const smoothCarry = (targetAirCross - curAirCross) * Math.min(1, clampedDt * 2.6);
+        const smoothCarry = (targetAirCross - curAirCross) * Math.min(1, clampedDt * 8.5);
         state.vx += waveDirX * smoothCarry;
         state.vz += waveDirZ * smoothCarry;
       }
@@ -1088,7 +1094,8 @@ export function stepSurferPhysics(
       }
 
       if (state.airHeightM <= 0 && state.airVy < 0) {
-        // Stomped landing: fold mid-air spin seamlessly into headingRad so there's ZERO visual snap on touch-down!
+        // Stomped landing: fold mid-air spin seamlessly into headingRad & lock fins onto the steep face
+        // so you ride cleanly out of the re-entry with ZERO snap or slide-over-the-back!
         const peakH = state.airPeakHeightM;
         const wasCombo = state.airIsCombo;
         const maxSpinRad = state.airSpinTotalRad;
@@ -1099,7 +1106,7 @@ export function stepSurferPhysics(
         let landedHeading = state.headingRad - state.airSpinRad;
         while (landedHeading > Math.PI) landedHeading -= Math.PI * 2;
         while (landedHeading < -Math.PI) landedHeading += Math.PI * 2;
-        state.headingRad = clamp(landedHeading, -1.65, 1.65);
+        state.headingRad = clamp(landedHeading, -1.35, 1.35);
 
         state.airHeightM = 0;
         state.airVy = 0;
@@ -1110,7 +1117,20 @@ export function stepSurferPhysics(
         state.airCooldown = 0.65;
         airborneNow = false;
 
-        if (sDist >= -0.35) {
+        if (sDist >= -0.45) {
+          // Fins bite into the steep face on stomp, carrying clean drive down the line!
+          const landFwdX = Math.sin(state.headingRad);
+          const landFwdZ = -Math.cos(state.headingRad);
+          const landSpeed = clamp(Math.max(Math.hypot(state.vx, state.vz) * 0.94, wave.phaseSpeed * 1.08), 4.2, 8.6);
+          state.vx = landFwdX * landSpeed;
+          state.vz = landFwdZ * landSpeed;
+          state.railLean *= 0.2;
+          state.snapPulse = 0;
+          state.offWaveSec = 0;
+          state.lipWindowSec = 0;
+          state.lipClimbDir = 0;
+          state.floaterSec = 0;
+
           state.rideAirs += 1;
           if (wasCombo) state.ridePowerCombos += 1;
           state.pumpPulse = 1.0; // absorb landing cleanly with knee compression!
