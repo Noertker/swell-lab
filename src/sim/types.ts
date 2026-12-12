@@ -66,6 +66,8 @@ export interface SwellConfig {
   angleDeg: number;
   /** Surface ocean preset (feeds ThreeGPU OceanFFT + Sky) */
   preset: OceanPreset;
+  /** Wind / surface texture level: 0 = Perfect Glassy (0 kts), 100 = Textured max (current High GFX ceiling) */
+  wind?: number;
   /** True = hollow pitching Barrel mode; False = pure Clean Soft Glassy wave mode */
   barrelMode?: boolean;
 }

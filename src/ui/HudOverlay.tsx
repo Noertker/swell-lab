@@ -14,7 +14,7 @@ import type {
 } from "../sim/types";
 import { classifyWave } from "../sim/waveField";
 import { BOARD_PRESETS, calculatePaddleMetrics } from "../sim/surfPhysics";
-import { SURF_BREAK_PRESETS } from "../sim/compTour";
+import { SURF_BREAK_PRESETS, formatWindLabel } from "../sim/compTour";
 import { LineupRadar } from "./LineupRadar";
 
 interface HudOverlayProps {
@@ -384,6 +384,43 @@ export function HudOverlay({
                     setSwell((s) => ({ ...s, angleDeg: parseFloat(e.target.value) }))
                   }
                 />
+              </div>
+
+              <div className="control-row">
+                <label>
+                  <span>Wind / Surface Texture</span>
+                  <strong>
+                    {formatWindLabel(swell.wind ?? 80)} ({Math.round(swell.wind ?? 80)}%)
+                  </strong>
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={swell.wind ?? 80}
+                  onChange={(e) =>
+                    setSwell((s) => ({ ...s, wind: parseFloat(e.target.value) }))
+                  }
+                />
+                <div className="seg-group" style={{ marginTop: 4 }}>
+                  {(
+                    [
+                      { label: "Glassy", val: 5 },
+                      { label: "Clean", val: 45 },
+                      { label: "Textured", val: 85 },
+                    ] as const
+                  ).map((w) => (
+                    <button
+                      key={w.label}
+                      type="button"
+                      className={`seg-btn ${Math.abs((swell.wind ?? 80) - w.val) <= 18 ? "active" : ""}`}
+                      onClick={() => setSwell((s) => ({ ...s, wind: w.val }))}
+                    >
+                      {w.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="section-label">ThreeGPU Ocean &amp; Sky</div>

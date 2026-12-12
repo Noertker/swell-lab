@@ -16,6 +16,7 @@ import {
   type CompRoundBreak,
   FEATURED_SPOT_IDS,
   formatBathyShape,
+  formatWindLabel,
   getPresetById,
 } from "../sim/compTour";
 import {
@@ -212,7 +213,7 @@ export function CompOverlays({
             </div>
           </div>
 
-          <div className="comp-settings-row comp-settings-row-3">
+          <div className="comp-settings-row">
             <div className="comp-setting-col">
               <div className="comp-mini-label">FREE SURF MODE</div>
               <div className="comp-mini-pills">
@@ -230,6 +231,28 @@ export function CompOverlays({
                 >
                   Barrel
                 </button>
+              </div>
+            </div>
+
+            <div className="comp-setting-col">
+              <div className="comp-mini-label">WIND TEXTURE</div>
+              <div className="comp-mini-pills">
+                {(
+                  [
+                    { label: "Glassy", val: 5 },
+                    { label: "Clean", val: 45 },
+                    { label: "Textured", val: 85 },
+                  ] as const
+                ).map((w) => (
+                  <button
+                    key={w.label}
+                    type="button"
+                    className={`mini-pill ${Math.abs((swell.wind ?? 80) - w.val) <= 18 ? "active" : ""}`}
+                    onClick={() => setSwell((s) => ({ ...s, wind: w.val }))}
+                  >
+                    {w.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -364,10 +387,11 @@ export function CompOverlays({
                   </small>
                 </div>
                 <div className="rb-spec">
-                  <span>WAVE PHYSICS</span>
-                  <strong>{roundClass.waveSpeedPeakMs.toFixed(1)} m/s</strong>
+                  <span>WIND &amp; SPEED</span>
+                  <strong>{formatWindLabel(currentRoundBreak.swell.wind)}</strong>
                   <small>
-                    Iribarren ξ={roundClass.iribarren.toFixed(2)}
+                    {Math.round(currentRoundBreak.swell.wind ?? 80)}% ·{" "}
+                    {roundClass.waveSpeedPeakMs.toFixed(1)} m/s · ξ={roundClass.iribarren.toFixed(2)}
                   </small>
                 </div>
               </div>

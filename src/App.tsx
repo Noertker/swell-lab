@@ -64,6 +64,7 @@ const DEFAULT_SWELL: SwellConfig = {
   period: 15,
   angleDeg: 12,
   preset: "tropical",
+  wind: 80,
   barrelMode: true,
 };
 

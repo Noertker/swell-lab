@@ -272,14 +272,19 @@ export function SurfOcean({
   const detailTex = useMemo(() => makeDetailTexture(512, 3), []);
   useEffect(() => () => detailTex.dispose(), [detailTex]);
 
-  // Scalable ThreeGPU OceanFFT (128x128 2-cascade on Low for Chromebooks -> 256x256 3-cascade on High!)
+  // Wind / surface texture scale: 0 = Perfect Glassy, 100 = current High GFX max texture!
+  const windVal = Math.max(0, Math.min(100, swell.wind ?? 80));
+  const windBucket = Math.round(windVal / 10) * 10;
+  const windNormSpec = windBucket / 100;
+
+  // Scalable ThreeGPU OceanFFT (64x64 2-cascade on Low for Chromebooks -> 256x256 3-cascade on High!)
   const ocean = useMemo(
     () =>
       new OceanFFT(gl, {
         ...FFT_DEFAULTS,
         resolution: qSpec.fftRes,
         cascadeCount: qSpec.cascades,
-        windSpeed: Math.max(palette.windSpeed, 1.0),
+        windSpeed: Math.max(1.5, palette.windSpeed * (0.22 + 0.78 * windNormSpec)),
         windDirection: 180 + swell.angleDeg,
         fetch: 480,
         depth: 120,
@@ -287,7 +292,7 @@ export function SurfOcean({
         swellDirection: 180 + swell.angleDeg,
         directionality: 0.75,
         amplitude: 0.65,
-        choppiness: palette.choppiness,
+        choppiness: palette.choppiness * (0.28 + 0.72 * windNormSpec),
         foamDecay: 0.08,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -314,7 +319,7 @@ export function SurfOcean({
       return;
     }
     ocean.updateSpectrum({
-      windSpeed: Math.max(palette.windSpeed, 1.0),
+      windSpeed: Math.max(1.5, palette.windSpeed * (0.22 + 0.78 * windNormSpec)),
       windDirection: 180 + swell.angleDeg,
       fetch: 480,
       depth: 120,
@@ -322,10 +327,10 @@ export function SurfOcean({
       swellDirection: 180 + swell.angleDeg,
       directionality: 0.75,
       amplitude: 0.65,
-      choppiness: palette.choppiness,
+      choppiness: palette.choppiness * (0.28 + 0.72 * windNormSpec),
       foamDecay: 0.08,
     });
-  }, [ready, ocean, palette, swell.angleDeg]);
+  }, [ready, ocean, palette, swell.angleDeg, windNormSpec]);
 
   // Unified WebGPU TSL Ocean Bowl + Dedicated High-Res Parabolic Pitching Barrel Lip Curtain!
   const { oceanMat, lipMat } = useMemo(() => {
@@ -990,13 +995,18 @@ export function SurfOcean({
     u.shallowColor.value.set(palette.shallowColor);
     u.scatterColor.value.set(palette.scatterColor);
     u.foamColor.value.set(palette.foamColor);
+    const wNorm = Math.max(0, Math.min(1, (swell.wind ?? 80) / 100));
+    const detailScale = 0.14 + 0.86 * wNorm;
+    const dispScale = 0.08 + 0.92 * wNorm;
+    const normalScale = 0.1 + 0.9 * Math.pow(wNorm, 0.85);
+
     u.sssStrength.value = palette.subsurface;
-    u.detail.value = palette.detailNoise;
+    u.detail.value = palette.detailNoise * detailScale;
     u.horizon.value.set(palette.horizon);
     u.zenith.value.set(palette.zenith);
     u.sunColor.value.set(palette.sunColor);
-    u.fftDispWeight.value = palette.fftDispWeight;
-    u.fftNormalGain.value = palette.fftNormalGain;
+    u.fftDispWeight.value = palette.fftDispWeight * dispScale;
+    u.fftNormalGain.value = palette.fftNormalGain * normalScale;
 
     u.swellHeight.value = swell.height;
     u.swellPeriod.value = swell.period;
