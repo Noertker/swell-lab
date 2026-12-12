@@ -594,7 +594,9 @@ export function stepSurferPhysics(
     const rate = steer !== 0 ? railResponse : railReturn;
     state.railLean += (targetRail - state.railLean) * Math.min(1, clampedDt * rate);
 
-    // Turning requires moving water across the fins & rail (zero spin when stationary!)
+    // Turning requires moving water across the fins & rail (while mid-air, arrow keys drive `airSpinRad` directly
+    // at the same natural rate so we never double-spin `headingRad` + `airSpinRad`!)
+    const inMidAirNow = state.airHeightM > 0.01 || state.airVy > 0;
     const speedAuthority = clamp((state.speedMs - 0.5) / 4.2, 0.12, 1.2);
     // Deep bottom turns hold a committed, powerful, slightly broader arc; top turns stay snappy!
     const bottomArcMod = 1.0 - state.bottomTurnDepth * 0.22;
@@ -605,11 +607,13 @@ export function stepSurferPhysics(
       state.snapPulse > 0.04
         ? Math.pow(state.snapPulse, 0.7) * (4.4 + spec.turnAgility * 1.65) * state.snapDir
         : 0;
-    state.headingRad = clamp(
-      state.headingRad + (state.railLean * maxCarveRate + snapWhipRate) * clampedDt,
-      -2.48,
-      2.48,
-    );
+    if (!inMidAirNow) {
+      state.headingRad = clamp(
+        state.headingRad + (state.railLean * maxCarveRate + snapWhipRate) * clampedDt,
+        -2.48,
+        2.48,
+      );
+    }
 
     const rFwdX = Math.sin(state.headingRad);
     const rFwdZ = -Math.cos(state.headingRad);
@@ -1059,36 +1063,45 @@ export function stepSurferPhysics(
       state.airHeightM += state.airVy * clampedDt;
       state.airPeakHeightM = Math.max(state.airPeakHeightM, state.airHeightM);
 
-      // Live arrow-key mid-air board movement:
-      //  - ← / → spins the board around yaw, banks roll, and steers your mid-air flight laterally!
-      //  - ↑ / ↓ pitches nose forward/down (↑) or tails-high boned grab (↓) & nudges flight line!
-      const spinRate = 5.4 + spec.turnAgility * 1.4;
+      // Live arrow-key mid-air board movement — matches the natural rate & rail inertia of turning in the water!
+      //  - Medium speed + ←/→ = clean Air to Re-Entry (~90°-140° pivot back down the face!)
+      //  - High speed + long hangtime + ←/→ = 180° Air Reverse or full 360° Air Reverse!
+      //  - ↑ / ↓ pitches nose down/up & subtly adjusts hang line.
+      const airSpeedSpinBoost = clamp((state.speedMs - 4.0) / 5.5, 0, 1) * 0.75;
+      const naturalAirTurnRate = (1.35 + clamp(spec.turnAgility, 0.6, 1.45) * 0.85) + airSpeedSpinBoost;
+      state.airSpinRad -= state.railLean * naturalAirTurnRate * clampedDt;
+      state.airSpinTotalRad = Math.max(state.airSpinTotalRad, Math.abs(state.airSpinRad));
       if (steer !== 0) {
-        state.airSpinRad -= steer * spinRate * clampedDt;
-        state.airSpinTotalRad = Math.max(state.airSpinTotalRad, Math.abs(state.airSpinRad));
-        state.vx += fSideX * steer * 2.4 * clampedDt;
-        state.vz += fSideZ * steer * 2.4 * clampedDt;
+        state.vx += fSideX * steer * 1.6 * clampedDt;
+        state.vz += fSideZ * steer * 1.6 * clampedDt;
       }
-      const targetAirRoll = steer !== 0 ? steer * 0.62 : 0.16;
-      state.airRollTweak += (targetAirRoll - state.airRollTweak) * Math.min(1, clampedDt * 10);
+      const targetAirRoll = state.railLean * 0.42;
+      state.airRollTweak += (targetAirRoll - state.airRollTweak) * Math.min(1, clampedDt * 8);
 
       const pitchInput = (input.down ? 1 : 0) - (input.up ? 1 : 0);
-      const naturalPitch = state.airVy > 0 ? 0.24 : -0.22;
-      const targetAirPitch = pitchInput !== 0 ? pitchInput * 0.62 : naturalPitch;
-      state.airPitchTweak += (targetAirPitch - state.airPitchTweak) * Math.min(1, clampedDt * 11);
+      const naturalPitch = state.airVy > 0 ? 0.2 : -0.18;
+      const targetAirPitch = pitchInput !== 0 ? pitchInput * 0.46 : naturalPitch;
+      state.airPitchTweak += (targetAirPitch - state.airPitchTweak) * Math.min(1, clampedDt * 9);
       if (pitchInput !== 0) {
-        const airNudge = -pitchInput * 1.9 * clampedDt;
+        const airNudge = -pitchInput * 1.4 * clampedDt;
         state.vx += fFwdX * airNudge;
         state.vz += fFwdZ * airNudge;
       }
 
       if (state.airHeightM <= 0 && state.airVy < 0) {
-        // Stomped landing back onto the wave face!
+        // Stomped landing: fold mid-air spin seamlessly into headingRad so there's ZERO visual snap on touch-down!
         const peakH = state.airPeakHeightM;
         const wasCombo = state.airIsCombo;
         const maxSpinRad = state.airSpinTotalRad;
-        const did360 = maxSpinRad >= 4.7;
-        const did180 = !did360 && maxSpinRad >= 2.2;
+        const did360 = maxSpinRad >= 4.9;
+        const didReverse = !did360 && maxSpinRad >= 2.6;
+        const didReEntry = !did360 && !didReverse && maxSpinRad >= 0.7;
+
+        let landedHeading = state.headingRad - state.airSpinRad;
+        while (landedHeading > Math.PI) landedHeading -= Math.PI * 2;
+        while (landedHeading < -Math.PI) landedHeading += Math.PI * 2;
+        state.headingRad = clamp(landedHeading, -1.65, 1.65);
+
         state.airHeightM = 0;
         state.airVy = 0;
         state.airSpinRad = 0;
@@ -1103,13 +1116,15 @@ export function stepSurferPhysics(
           if (wasCombo) state.ridePowerCombos += 1;
           state.pumpPulse = 1.0; // absorb landing cleanly with knee compression!
           state.sprayIntensity = 1.0;
-          const basePts = did360 ? 2100 : did180 ? 1750 : 1450;
+          const basePts = did360 ? 2250 : didReverse ? 1800 : didReEntry ? 1550 : 1400;
           const pts = Math.round(basePts * (wasCombo ? 1.3 : 1.0) * clamp(peakH / 1.4, 0.85, 1.35));
           state.maneuverBanner = did360
-            ? `🚀 STOMPED 360° AIR (${peakH.toFixed(1)}m)! +${pts}`
-            : did180
-              ? `🚀 STOMPED 180° AIR REVERSE (${peakH.toFixed(1)}m)! +${pts}`
-              : `🚀 STOMPED GRAB AIR (${peakH.toFixed(1)}m)! +${pts}`;
+            ? `🚀 STOMPED 360° AIR REVERSE (${peakH.toFixed(1)}m)! +${pts}`
+            : didReverse
+              ? `🚀 STOMPED AIR REVERSE (${peakH.toFixed(1)}m)! +${pts}`
+              : didReEntry
+                ? `🚀 STOMPED AIR TO RE-ENTRY (${peakH.toFixed(1)}m)! +${pts}`
+                : `🚀 STOMPED GRAB AIR (${peakH.toFixed(1)}m)! +${pts}`;
           state.maneuverTimer = 1.65;
         }
       }
