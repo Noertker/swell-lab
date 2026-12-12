@@ -294,6 +294,7 @@ export interface SurferSimState {
   airIsCombo: boolean;
   airIsSpin360: boolean;
   airCooldown: number;
+  airBufferSec: number;
   lastAirTriggerCount: number;
   /** Incremented whenever a wave ride ends or wipes out so Comp Mode captures the exact breakdown */
   lastCompletedWaveId: number;

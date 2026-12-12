@@ -354,6 +354,7 @@ export function createInitialSurferState(bathy: BathymetryConfig): SurferSimStat
     airIsCombo: false,
     airIsSpin360: false,
     airCooldown: 0,
+    airBufferSec: 0,
     lastAirTriggerCount: 0,
     lastCompletedWaveId: 0,
     lastCompletedWave: null,
@@ -484,6 +485,10 @@ export function stepSurferPhysics(
   const newAirTrigger = input.airTriggerCount > state.lastAirTriggerCount;
   state.lastAirTriggerCount = input.airTriggerCount;
   state.airCooldown = Math.max(0, state.airCooldown - clampedDt);
+  state.airBufferSec = Math.max(0, state.airBufferSec - clampedDt);
+  if (newAirTrigger) {
+    state.airBufferSec = 0.38;
+  }
 
   // Sample exact periodic swell-train wave surface under surfer
   const hero = getHeroWaveState(time, swell, state.x, state.z);
@@ -645,7 +650,7 @@ export function stepSurferPhysics(
       state.bottomTurnDepth += (targetDepth - state.bottomTurnDepth) * Math.min(1, clampedDt * 5.2);
       // Build stored elastic bottom-turn drive power!
       state.bottomTurnPower = clamp(
-        state.bottomTurnPower + clampedDt * (0.85 + spec.turnAgility * 0.35) * state.bottomTurnDepth,
+        state.bottomTurnPower + clampedDt * (1.28 + spec.turnAgility * 0.42) * Math.max(0.45, state.bottomTurnDepth),
         0,
         1.0,
       );
@@ -658,8 +663,9 @@ export function stepSurferPhysics(
       // Uncompress gracefully out of the bottom turn as you project up the wave wall
       state.bottomTurnDepth = Math.max(0, state.bottomTurnDepth - clampedDt * 3.6);
       if (state.bottomTurnDepth < 0.2) state.inBottomTurnCounted = false;
-      // Stored bottom-turn power stays loaded cleanly for ~1.4s as you project up to crack a Top Snap or Lip Air!
-      state.bottomTurnPower = Math.max(0, state.bottomTurnPower - clampedDt * 0.52);
+      // Hold stored bottom-turn energy cleanly (~2.5s) as you project from trough all the way up to the lip
+      // so you can crack a Top Snap OR boost a speed-scaled Lip Air [A]!
+      state.bottomTurnPower = Math.max(0, state.bottomTurnPower - clampedDt * 0.22);
     }
 
     // ── Carving Cutback Detection (Sweeping Rail Reversal Back to the Pocket!) ──
@@ -970,26 +976,39 @@ export function stepSurferPhysics(
     );
     // ── LIP AIR LAUNCH (Press A at the lip — requires a deep Bottom Turn & scales with speed!) ──
     const isAirborne = state.airHeightM > 0.01 || state.airVy > 0;
-    const roofClearForAir =
-      wave.barrelLipHeightM === null || wave.barrelLipHeightM - wave.height > 1.25;
+    const insideClosedTube =
+      swell.barrelMode !== false &&
+      wave.barrelLipHeightM !== null &&
+      wave.curl >= 0.88 &&
+      sDist < 2.8;
     const inAirLipZone =
       !isAirborne &&
       state.airCooldown <= 0 &&
       sDist >= -0.7 &&
-      sDist <= 3.1 &&
-      wave.height >= 0.65 &&
-      roofClearForAir;
-    const hasDeepBottomTurn = state.bottomTurnPower >= 0.38;
-    const canLaunchAir = inAirLipZone && hasDeepBottomTurn && state.speedMs >= 3.8;
+      sDist <= 3.8 &&
+      wave.height >= 0.55;
+    const hasDeepBottomTurn = state.bottomTurnPower >= 0.35;
+    const hasAirSpeed = state.speedMs >= 3.5;
+    const canLaunchAir = inAirLipZone && !insideClosedTube && hasDeepBottomTurn && hasAirSpeed;
+    const wantsAirNow = newAirTrigger || state.airBufferSec > 0;
 
-    if (newAirTrigger && inAirLipZone && !canLaunchAir) {
-      state.maneuverBanner = !hasDeepBottomTurn
-        ? "CARVE A DEEP BOTTOM TURN FIRST TO BOOST AN AIR!"
-        : "NEED MORE SPEED UP THE WALL TO BOOST AN AIR!";
-      state.maneuverTimer = 1.25;
+    if (newAirTrigger && !canLaunchAir && !isAirborne && state.airCooldown <= 0) {
+      if (insideClosedTube) {
+        state.maneuverBanner = "EXIT THE BARREL TO THE OPEN LIP TO BOOST AN AIR!";
+        state.maneuverTimer = 1.2;
+      } else if (!hasDeepBottomTurn) {
+        state.maneuverBanner = "CARVE A DEEP BOTTOM TURN FIRST TO BOOST AN AIR!";
+        state.maneuverTimer = 1.25;
+      } else if (!hasAirSpeed) {
+        state.maneuverBanner = "PUMP FOR MORE SPEED TO BOOST AN AIR!";
+        state.maneuverTimer = 1.2;
+      } else if (sDist > 3.8) {
+        state.maneuverBanner = "PROJECT UP TO THE LIP & PRESS [A] TO LAUNCH!";
+        state.maneuverTimer = 1.1;
+      }
     }
 
-    if (newAirTrigger && canLaunchAir) {
+    if (wantsAirNow && canLaunchAir) {
       // Air height & hangtime driven directly by approach speed up the face (plus slight board agility factor)!
       const boardAirPop = 0.88 + clamp(spec.turnAgility, 0.6, 1.45) * 0.14;
       const launchVy = clamp((state.speedMs - 1.2) * 0.92, 3.4, 8.2) * boardAirPop;
@@ -1004,6 +1023,7 @@ export function stepSurferPhysics(
       const spinDir = steer !== 0 ? -steer : state.headingRad >= 0 ? -1 : 1;
       state.airSpinTotalRad = state.airIsSpin360 ? spinDir * Math.PI * 2 : spinDir * 0.85;
       state.airSpinRad = 0;
+      state.airBufferSec = 0;
       state.bottomTurnPower = 0;
       state.stamina = Math.max(0, state.stamina - 8);
       state.sprayIntensity = 1.0;
@@ -1127,8 +1147,10 @@ export function stepSurferPhysics(
       state.banner = state.maneuverBanner;
     } else if (state.floaterSec > 0.18) {
       state.banner = "FLOATING THE LIP — DROP BACK IN!";
-    } else if (state.lipWindowSec > 0.08 || (canLaunchAir && sDist < 2.2)) {
-      state.banner = "AT THE LIP — PRESS [A] FOR AIR OR REVERSE ←/→ TO SNAP!";
+    } else if (canLaunchAir) {
+      state.banner = "🚀 BOTTOM TURN LOADED — PRESS [A] FOR AIR OR REVERSE ←/→ TO SNAP!";
+    } else if (state.lipWindowSec > 0.08) {
+      state.banner = "AT THE LIP — TURN SHARP BACK DOWN TO SNAP!";
     } else if (state.bottomTurnDepth > 0.42) {
       state.banner = "DEEP BOTTOM TURN — LOADING RAIL POWER!";
     } else if (state.pumpPulse > 0.45) {
