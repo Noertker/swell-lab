@@ -1040,11 +1040,18 @@ export function stepSurferPhysics(
     }
 
     const hitByFallingLip = state.lipHitExposureSec >= 0.06;
-    // Coming up through the top roof of the barrel ALWAYS crashes/pitches you over the falls!
-    const suckedOverFalls =
-      barrelActive &&
+    // Coming up into the curved upper roof / back of the barrel crashes IMMEDIATELY on contact
+    // (using exact overhead roof clearance `barrelLipHeightM - wave.height` so you NEVER ride
+    // through the back of the barrel before crashing!)
+    const roofClearanceM =
+      wave.barrelLipHeightM !== null ? wave.barrelLipHeightM - wave.height : 99;
+    const hitBarrelCeiling =
+      swell.barrelMode !== false &&
       state.rideTimeSec > 0.55 &&
-      (sDist < -0.22 || (state.snapPulse <= 0.02 && sDist < 0.25 && climbingUpOut));
+      ((wave.barrelLipHeightM !== null && sDist < 2.5 && roofClearanceM < 0.82) ||
+        (barrelActive &&
+          (sDist < 1.35 || (state.snapPulse <= 0.02 && sDist < 1.85 && climbingUpOut))));
+    const suckedOverFalls = hitBarrelCeiling;
 
     if (hitByFallingLip || suckedOverFalls) {
       const breakdown = evaluateWaveScore({
@@ -1070,6 +1077,11 @@ export function stepSurferPhysics(
       state.inBarrel = false;
       state.stallBlend = 0;
       state.sprayIntensity = 1.0;
+      if (suckedOverFalls) {
+        // Pitch the surfer forward over the falls with the wave lip instead of coasting out the back!
+        state.vx = waveDirX * wave.phaseSpeed * 0.65;
+        state.vz = waveDirZ * wave.phaseSpeed * 0.65;
+      }
       state.banner = suckedOverFalls
         ? "💥 PITCHED THROUGH THE BARREL ROOF!"
         : "💥 CRUSHED BY THE BARREL LIP!";
