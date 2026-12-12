@@ -167,22 +167,24 @@ export function HudOverlay({
         )}
 
         <div className="top-actions">
-          <div className="seg-group" role="group" aria-label="Wave mode">
-            <button
-              type="button"
-              className={`seg-btn ${swell.barrelMode === false ? "active" : ""}`}
-              onClick={() => setSwell((s) => ({ ...s, barrelMode: false }))}
-            >
-              Soft Glassy
-            </button>
-            <button
-              type="button"
-              className={`seg-btn ${swell.barrelMode !== false ? "active" : ""}`}
-              onClick={() => setSwell((s) => ({ ...s, barrelMode: true }))}
-            >
-              Barrel
-            </button>
-          </div>
+          {panelsOpen && (
+            <div className="seg-group" role="group" aria-label="Wave mode">
+              <button
+                type="button"
+                className={`seg-btn ${swell.barrelMode === false ? "active" : ""}`}
+                onClick={() => setSwell((s) => ({ ...s, barrelMode: false }))}
+              >
+                Soft Glassy
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${swell.barrelMode !== false ? "active" : ""}`}
+                onClick={() => setSwell((s) => ({ ...s, barrelMode: true }))}
+              >
+                Barrel
+              </button>
+            </div>
+          )}
 
           <div className="seg-group" role="group" aria-label="Difficulty mode">
             {(
