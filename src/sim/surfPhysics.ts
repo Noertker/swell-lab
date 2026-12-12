@@ -4,6 +4,7 @@ import type {
   BoardShapeId,
   CatchDifficulty,
   ControlInput,
+  GameMode,
   PaddleMetrics,
   SurferSimState,
   SurferStats,
@@ -452,6 +453,7 @@ export function stepSurferPhysics(
   surfer: SurferStats,
   waveClass?: WaveClassification,
   catchDifficulty: CatchDifficulty = "intermediate",
+  gameMode: GameMode = "free",
 ): SurferSimState {
   const clampedDt = Math.min(dt, 0.05);
   const wc = waveClass ?? classifyWave(swell, bathy);
@@ -508,7 +510,9 @@ export function stepSurferPhysics(
     state.vz *= Math.exp(-3.0 * clampedDt);
     state.x += state.vx * clampedDt;
     state.z += state.vz * clampedDt;
-    state.y = wave.height - (state.phase === "wipeout" ? 0.35 : 0.04);
+    // Smoothly bob back up to the surface during the final 0.65s of a wipeout so you transition right into paddling!
+    const bobUp = state.phase === "wipeout" ? smoothstep(0.65, 0.0, state.recoveryTimer) : 1;
+    state.y = wave.height - (state.phase === "wipeout" ? 0.36 * (1 - bobUp) - 0.16 * bobUp : 0.04);
     state.standBlend = Math.max(0, state.standBlend - clampedDt * 3.5);
     state.inBarrel = false;
     state.stallBlend = 0;
@@ -521,14 +525,22 @@ export function stepSurferPhysics(
     if (state.recoveryTimer <= 0) {
       const spawn = getLineupSpawn(bathy);
       state.phase = "waiting";
-      if (state.phase === "waiting" && state.z < -26) {
+      // In Free Surf, stay right where you are in the ocean so you bob right up and paddle back out!
+      // Only reset deep shoreward wipeouts in Comp Mode.
+      if (gameMode === "comp" && state.z < -26) {
         state.x = spawn.x;
         state.z = spawn.z;
+        state.headingRad *= 0.25;
+      } else {
+        state.x = clamp(state.x, -235, 235);
+        state.z = clamp(state.z, -94, 160);
       }
-      state.headingRad *= 0.25;
       state.catchProgress = 0;
       state.attemptPeakSpeedMs = 0;
-      state.banner = "BACK IN THE LINEUP";
+      state.banner =
+        gameMode === "free"
+          ? "BACK ON BOARD — PADDLE OUT! (D TO DUCK DIVE)"
+          : "BACK IN THE LINEUP";
     }
     state.speedMs = Math.hypot(state.vx, state.vz);
     return state;
@@ -1117,11 +1129,20 @@ export function stepSurferPhysics(
         state.banner = `WAVE COMPLETE · ${breakdown.judgeScore.toFixed(1)}/10 (${finalScore} PTS)`;
         state.feedbackNote = `${breakdown.highlight} · ${breakdown.rideDistanceM}m · Peak ${breakdown.maxSpeedMs} m/s`;
       }
-      state.x = spawn.x;
-      state.z = spawn.z;
-      state.vx = 0;
-      state.vz = 0;
-      state.headingRad = 0;
+      if (gameMode === "comp") {
+        // Competition turn ends here; reset cleanly to lineup spawn for next turn
+        state.x = spawn.x;
+        state.z = spawn.z;
+        state.vx = 0;
+        state.vz = 0;
+        state.headingRad = 0;
+      } else {
+        // Free Surf: NEVER reset your position — stay right where you kicked out & keep surfing!
+        state.x = clamp(state.x, -235, 235);
+        state.z = clamp(state.z, -95, 160);
+        state.vx *= 0.45;
+        state.vz *= 0.45;
+      }
       state.railLean = 0;
       state.bottomTurnDepth = 0;
       state.bottomTurnPower = 0;

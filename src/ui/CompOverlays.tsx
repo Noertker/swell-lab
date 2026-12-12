@@ -248,7 +248,7 @@ export function CompOverlays({
             <h2>{activePlayer.name}</h2>
           </div>
           <p className="comp-sub">
-            Paddle into position, catch the wave, and link deep bottom turns, top snaps, cutbacks &amp; barrels!
+            You have <strong>30 seconds</strong> to paddle in &amp; pop up on a wave. Once riding, your turn ends when you peel off, crash, or finish the wave!
           </p>
 
           {players.length > 1 && (
@@ -468,14 +468,21 @@ export function LiveHeatHud({
   currentPlayerIdx,
   currentRound,
   liveRideScore,
+  popUpTimeLeft,
+  isRiding,
 }: {
   players: CompPlayer[];
   currentPlayerIdx: number;
   currentRound: number;
   liveRideScore: number;
+  popUpTimeLeft: number;
+  isRiding: boolean;
 }) {
   const active = players[currentPlayerIdx];
   if (!active) return null;
+
+  const timerUrgent = !isRiding && popUpTimeLeft <= 5;
+  const timerWarn = !isRiding && popUpTimeLeft > 5 && popUpTimeLeft <= 10;
 
   return (
     <div className="live-heat-pill">
@@ -488,6 +495,19 @@ export function LiveHeatHud({
             {liveRideScore > 0 ? ` · LIVE +${Math.round(liveRideScore)}` : ""}
           </span>
         </div>
+        <span
+          className={`lh-clock ${
+            isRiding
+              ? "lh-clock-riding"
+              : timerUrgent
+                ? "lh-clock-urgent"
+                : timerWarn
+                  ? "lh-clock-warn"
+                  : ""
+          }`}
+        >
+          {isRiding ? "🏄 ON WAVE" : `⏱ ${Math.ceil(popUpTimeLeft)}s TO POP UP`}
+        </span>
       </div>
       <div className="live-heat-scores">
         {players.map((p) => {

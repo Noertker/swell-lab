@@ -8,6 +8,7 @@ import type {
   CameraMode,
   CatchDifficulty,
   ControlInput,
+  GameMode,
   SurferSimState,
   SurferStats,
   SwellConfig,
@@ -25,6 +26,7 @@ interface SurfSceneProps {
   surfer: SurferStats;
   cameraMode: CameraMode;
   catchDifficulty: CatchDifficulty;
+  gameMode: GameMode;
   showBathyGrid: boolean;
   simPaused?: boolean;
   simTimeRef: React.MutableRefObject<number>;
@@ -65,6 +67,7 @@ function SimulationRig({
   surfer,
   cameraMode,
   catchDifficulty,
+  gameMode,
   simPaused = false,
   simTimeRef,
   simStateRef,
@@ -133,18 +136,18 @@ function SimulationRig({
         surfer,
         waveClass,
         catchDifficulty,
+        gameMode,
       );
 
-      // Continuous Swell-Period Wave Train (NEVER teleports you or jumps time while paddling freely!):
-      // Waves march in continuously at the exact interval of `swell.period` seconds so you can paddle
-      // around exploring different takeoff spots and catch wave after wave.
-      // Only when returning to the lineup after finishing a ride/wipeout do we cue the next wave ~28m offshore.
+      // Continuous Swell-Period Wave Train:
+      //  - Free Surf: NEVER jump wave time or reset position — let the ocean roll seamlessly!
+      //  - Comp Mode: cue a clean wave ~28m offshore when returning to lineup between turns.
       const returnedToLineup =
         prevPhaseRef.current !== "waiting" &&
         prevPhaseRef.current !== "paddling" &&
         s.phase === "waiting";
 
-      if (returnedToLineup) {
+      if (gameMode === "comp" && returnedToLineup) {
         simTimeRef.current = getWaveLaunchTime(bathy, swell, s.z, 28, s.x);
       }
       prevPhaseRef.current = s.phase;
@@ -307,6 +310,7 @@ export function SurfScene(props: SurfSceneProps) {
           surfer={props.surfer}
           cameraMode={props.cameraMode}
           catchDifficulty={props.catchDifficulty}
+          gameMode={props.gameMode}
           simPaused={props.simPaused}
           simTimeRef={props.simTimeRef}
           simStateRef={props.simStateRef}

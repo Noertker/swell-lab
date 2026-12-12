@@ -197,13 +197,15 @@ export function SurferAndBoard({
 
     const isWipeout = s.phase === "wipeout";
     const wipeProg = isWipeout ? Math.min(1, Math.max(0, 1 - s.recoveryTimer / 2.0)) : 0;
+    // Tumble cleanly on impact (0 -> 0.65), then smoothly right the board & bob back onto deck (0.65 -> 1.0)!
+    const wipeSettle = wipeProg < 0.65 ? wipeProg / 0.65 : Math.max(0, 1 - (wipeProg - 0.65) / 0.35);
 
     if (rootRef.current) {
       rootRef.current.position.set(s.x, s.y, s.z);
       rootRef.current.rotation.order = "YXZ";
       rootRef.current.rotation.y = -s.headingRad;
-      rootRef.current.rotation.x = s.pitchRad + wipeProg * 1.65;
-      rootRef.current.rotation.z = -s.rollRad + wipeProg * 3.8;
+      rootRef.current.rotation.x = s.pitchRad + wipeSettle * 1.45;
+      rootRef.current.rotation.z = -s.rollRad + wipeSettle * 3.1;
     }
 
     // ── Natural 2-Segment Articulated Surfer Animation ─────────────────────
@@ -247,16 +249,16 @@ export function SurferAndBoard({
     if (surferRigRef.current) {
       surferRigRef.current.visible = !hideSurferBody;
       if (isWipeout) {
-        // Visually knocked clean OFF the surfboard and tumbling into the whitewater!
+        // Knocked off the board into the whitewater, then smoothly bobs back onto the deck!
         surferRigRef.current.position.set(
-          wipeProg * 1.15,
-          0.04 + Math.sin(wipeProg * Math.PI) * 0.55 - wipeProg * 0.5,
-          lerp(0.06, standRigZ, smoothSb) - wipeProg * 0.7,
+          wipeSettle * 1.05,
+          0.04 + Math.sin(wipeSettle * Math.PI) * 0.45 - wipeSettle * 0.38,
+          lerp(0.06, standRigZ, smoothSb) - wipeSettle * 0.55,
         );
         surferRigRef.current.rotation.set(
-          wipeProg * 3.4,
-          lerp(0, -1.18, smoothSb) + wipeProg * 2.2,
-          wipeProg * 2.8,
+          wipeSettle * 2.8,
+          lerp(0, -1.18, smoothSb) + wipeSettle * 1.8,
+          wipeSettle * 2.3,
         );
       } else {
         surferRigRef.current.position.set(0, 0.04, lerp(0.06, standRigZ, smoothSb));

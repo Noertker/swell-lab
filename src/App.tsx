@@ -112,6 +112,11 @@ export function App() {
     wave: WaveScoreBreakdown;
   } | null>(null);
   const processedWaveIdRef = useRef<number>(0);
+  // Competition Mode 30s Pop-Up Window Clock
+  const COMP_POPUP_WINDOW_SEC = 30;
+  const [compPopUpTimeLeft, setCompPopUpTimeLeft] = useState<number>(COMP_POPUP_WINDOW_SEC);
+  const hasPoppedUpThisTurnRef = useRef<boolean>(false);
+  const timeExpiredHandledRef = useRef<boolean>(false);
 
   // Start immediately with a fresh Hero Wave rolling in ~26m behind the surfer!
   const simTimeRef = useRef(getWaveLaunchTime(DEFAULT_BATHY, DEFAULT_SWELL));
@@ -210,6 +215,9 @@ export function App() {
 
   const handleDropInReady = useCallback(() => {
     processedWaveIdRef.current = simStateRef.current.lastCompletedWaveId;
+    hasPoppedUpThisTurnRef.current = false;
+    timeExpiredHandledRef.current = false;
+    setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
     handleResetLineup();
     setCompScreen("playing");
   }, [handleResetLineup]);
@@ -242,6 +250,72 @@ export function App() {
   const handleOpenMenu = useCallback(() => {
     setCompScreen("menu");
   }, []);
+
+  // Track when player pops up on their wave in Comp Mode (stops the 30s pop-up clock!)
+  useEffect(() => {
+    if (gameMode === "comp" && compScreen === "playing" && hudState.phase === "riding") {
+      hasPoppedUpThisTurnRef.current = true;
+    }
+  }, [gameMode, compScreen, hudState.phase]);
+
+  // Competition Mode 30-second Pop-Up Countdown Timer:
+  // Players get 30s to catch & pop up on their wave; if 30s expires without popping up, their turn ends!
+  useEffect(() => {
+    if (gameMode !== "comp" || compScreen !== "playing") return;
+    const interval = window.setInterval(() => {
+      if (hasPoppedUpThisTurnRef.current) return;
+      setCompPopUpTimeLeft((prev) => Math.max(0, Number((prev - 0.1).toFixed(1))));
+    }, 100);
+    return () => window.clearInterval(interval);
+  }, [gameMode, compScreen]);
+
+  // End the Comp turn cleanly if the 30s pop-up timer hits 0 without popping up
+  useEffect(() => {
+    if (
+      gameMode !== "comp" ||
+      compScreen !== "playing" ||
+      hasPoppedUpThisTurnRef.current ||
+      compPopUpTimeLeft > 0 ||
+      timeExpiredHandledRef.current
+    ) {
+      return;
+    }
+    const activePlayer = players[currentPlayerIdx];
+    if (!activePlayer) return;
+
+    timeExpiredHandledRef.current = true;
+    const expiredWave: WaveScoreBreakdown = {
+      waveNumber: activePlayer.waves.length + 1,
+      judgeScore: 0.0,
+      totalPoints: 0,
+      rideDistanceM: 0,
+      rideTimeSec: 0,
+      maxSpeedMs: 0,
+      bottomTurns: 0,
+      topSnaps: 0,
+      powerCombos: 0,
+      cutbacks: 0,
+      floaters: 0,
+      pumps: 0,
+      barrelTimeSec: 0,
+      endReason: "wipeout",
+      lengthPts: 0,
+      speedPts: 0,
+      maneuverPts: 0,
+      barrelPts: 0,
+      highlight: "30s pop-up clock expired — no wave caught!",
+    };
+
+    const updatedPlayers = players.map((p, idx) =>
+      idx === currentPlayerIdx ? { ...p, waves: [...p.waves, expiredWave] } : p,
+    );
+    setPlayers(updatedPlayers);
+    setLastWaveResult({
+      player: updatedPlayers[currentPlayerIdx],
+      wave: expiredWave,
+    });
+    setCompScreen("wave_summary");
+  }, [gameMode, compScreen, compPopUpTimeLeft, players, currentPlayerIdx]);
 
   // Capture completed waves & takeoff wipeouts during active 5-Wave Comp Mode
   useEffect(() => {
@@ -404,6 +478,7 @@ export function App() {
             surfer={surfer}
             cameraMode={cameraMode}
             catchDifficulty={catchDifficulty}
+            gameMode={gameMode}
             showBathyGrid={showBathyGrid}
             simPaused={simPaused}
             simTimeRef={simTimeRef}
@@ -445,6 +520,8 @@ export function App() {
           currentPlayerIdx={currentPlayerIdx}
           currentRound={currentRound}
           liveRideScore={hudState.phase === "riding" ? hudState.rideScore : 0}
+          popUpTimeLeft={compPopUpTimeLeft}
+          isRiding={hudState.phase === "riding"}
         />
       )}
 
