@@ -185,6 +185,9 @@ export function App() {
     s.airHeightM = 0;
     s.airVy = 0;
     s.airSpinRad = 0;
+    s.airPitchTweak = 0;
+    s.airRollTweak = 0;
+    s.airBufferSec = 0;
     s.airCooldown = 0;
     s.banner = "WAVE LAUNCHED — PADDLE INTO POSITION!";
     s.feedbackNote =

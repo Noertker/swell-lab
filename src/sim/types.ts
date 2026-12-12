@@ -285,8 +285,10 @@ export interface SurferSimState {
   airHeightM: number;
   /** Vertical velocity (m/s) during a Lip Air */
   airVy: number;
-  /** Current mid-air spin angle (radians) for 360° Air Reverse / tweaked Grab Air */
+  /** Current mid-air spin angle (radians) controlled live with ←/→ arrow keys */
   airSpinRad: number;
+  airPitchTweak: number;
+  airRollTweak: number;
   airSpinTotalRad: number;
   airElapsedSec: number;
   airDurationSec: number;

@@ -347,6 +347,8 @@ export function createInitialSurferState(bathy: BathymetryConfig): SurferSimStat
     airHeightM: 0,
     airVy: 0,
     airSpinRad: 0,
+    airPitchTweak: 0,
+    airRollTweak: 0,
     airSpinTotalRad: 0,
     airElapsedSec: 0,
     airDurationSec: 0,
@@ -542,6 +544,8 @@ export function stepSurferPhysics(
     state.airHeightM = 0;
     state.airVy = 0;
     state.airSpinRad = 0;
+    state.airPitchTweak = 0;
+    state.airRollTweak = 0;
     state.stamina = Math.min(100, state.stamina + clampedDt * 22);
     state.isBursting = false;
     state.sprayIntensity = state.phase === "wipeout" ? Math.max(0, state.recoveryTimer * 0.4) : 0;
@@ -1019,10 +1023,11 @@ export function stepSurferPhysics(
       state.airDurationSec = Math.max(0.6, (2 * launchVy) / airGravity);
       state.airPeakHeightM = 0.08;
       state.airIsCombo = state.bottomTurnPower >= 0.65;
-      state.airIsSpin360 = state.speedMs >= 6.2 || (steer !== 0 && state.speedMs >= 5.2);
-      const spinDir = steer !== 0 ? -steer : state.headingRad >= 0 ? -1 : 1;
-      state.airSpinTotalRad = state.airIsSpin360 ? spinDir * Math.PI * 2 : spinDir * 0.85;
+      state.airIsSpin360 = false;
+      state.airSpinTotalRad = 0;
       state.airSpinRad = 0;
+      state.airPitchTweak = 0.28;
+      state.airRollTweak = steer * 0.25;
       state.airBufferSec = 0;
       state.bottomTurnPower = 0;
       state.stamina = Math.max(0, state.stamina - 8);
@@ -1040,13 +1045,12 @@ export function stepSurferPhysics(
       state.vz += airWDirZ * addCross;
       // Align landing heading smoothly down the face so you ride away cleanly on stomp!
       state.headingRad = clamp(state.headingRad * 0.65, -1.2, 1.2);
-      state.maneuverBanner = state.airIsSpin360
-        ? `🚀 ${state.speedMs.toFixed(1)} m/s BOOST → 360° AIR REVERSE!`
-        : `🚀 ${state.speedMs.toFixed(1)} m/s LIP AIR!`;
-      state.maneuverTimer = 1.35;
+      state.maneuverBanner = `🚀 ${state.speedMs.toFixed(1)} m/s LIP AIR — STEER & SPIN WITH ←→↑↓!`;
+      state.maneuverTimer = 1.25;
     }
 
-    // Step mid-air vertical trajectory & 360° / grab rotation
+    // Step mid-air vertical trajectory + live 4-arrow mid-air board control!
+    // ←/→: spin board & bank roll + steer landing line; ↑/↓: tweak nose pitch down/up + hang adjustment!
     let airborneNow = state.airHeightM > 0 || state.airVy > 0;
     if (airborneNow) {
       const airGravity = G * 0.9;
@@ -1054,21 +1058,42 @@ export function stepSurferPhysics(
       state.airVy -= airGravity * clampedDt;
       state.airHeightM += state.airVy * clampedDt;
       state.airPeakHeightM = Math.max(state.airPeakHeightM, state.airHeightM);
-      const frac = clamp(state.airElapsedSec / Math.max(0.45, state.airDurationSec), 0, 1);
-      // Smooth ease-in-out spin for 360° Air Reverse, or hold-and-return tweak for Grab Air!
-      const spinEase = state.airIsSpin360
-        ? frac * frac * (3 - 2 * frac)
-        : Math.sin(frac * Math.PI);
-      state.airSpinRad = state.airSpinTotalRad * spinEase;
+
+      // Live arrow-key mid-air board movement:
+      //  - ← / → spins the board around yaw, banks roll, and steers your mid-air flight laterally!
+      //  - ↑ / ↓ pitches nose forward/down (↑) or tails-high boned grab (↓) & nudges flight line!
+      const spinRate = 5.4 + spec.turnAgility * 1.4;
+      if (steer !== 0) {
+        state.airSpinRad -= steer * spinRate * clampedDt;
+        state.airSpinTotalRad = Math.max(state.airSpinTotalRad, Math.abs(state.airSpinRad));
+        state.vx += fSideX * steer * 2.4 * clampedDt;
+        state.vz += fSideZ * steer * 2.4 * clampedDt;
+      }
+      const targetAirRoll = steer !== 0 ? steer * 0.62 : 0.16;
+      state.airRollTweak += (targetAirRoll - state.airRollTweak) * Math.min(1, clampedDt * 10);
+
+      const pitchInput = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+      const naturalPitch = state.airVy > 0 ? 0.24 : -0.22;
+      const targetAirPitch = pitchInput !== 0 ? pitchInput * 0.62 : naturalPitch;
+      state.airPitchTweak += (targetAirPitch - state.airPitchTweak) * Math.min(1, clampedDt * 11);
+      if (pitchInput !== 0) {
+        const airNudge = -pitchInput * 1.9 * clampedDt;
+        state.vx += fFwdX * airNudge;
+        state.vz += fFwdZ * airNudge;
+      }
 
       if (state.airHeightM <= 0 && state.airVy < 0) {
         // Stomped landing back onto the wave face!
         const peakH = state.airPeakHeightM;
         const wasCombo = state.airIsCombo;
-        const was360 = state.airIsSpin360;
+        const maxSpinRad = state.airSpinTotalRad;
+        const did360 = maxSpinRad >= 4.7;
+        const did180 = !did360 && maxSpinRad >= 2.2;
         state.airHeightM = 0;
         state.airVy = 0;
         state.airSpinRad = 0;
+        state.airPitchTweak = 0;
+        state.airRollTweak = 0;
         state.airSpinTotalRad = 0;
         state.airCooldown = 0.65;
         airborneNow = false;
@@ -1078,10 +1103,13 @@ export function stepSurferPhysics(
           if (wasCombo) state.ridePowerCombos += 1;
           state.pumpPulse = 1.0; // absorb landing cleanly with knee compression!
           state.sprayIntensity = 1.0;
-          const pts = Math.round((was360 ? 1850 : 1450) * (wasCombo ? 1.35 : 1.0) * clamp(peakH / 1.4, 0.85, 1.35));
-          state.maneuverBanner = was360
+          const basePts = did360 ? 2100 : did180 ? 1750 : 1450;
+          const pts = Math.round(basePts * (wasCombo ? 1.3 : 1.0) * clamp(peakH / 1.4, 0.85, 1.35));
+          state.maneuverBanner = did360
             ? `🚀 STOMPED 360° AIR (${peakH.toFixed(1)}m)! +${pts}`
-            : `🚀 STOMPED GRAB AIR (${peakH.toFixed(1)}m)! +${pts}`;
+            : did180
+              ? `🚀 STOMPED 180° AIR REVERSE (${peakH.toFixed(1)}m)! +${pts}`
+              : `🚀 STOMPED GRAB AIR (${peakH.toFixed(1)}m)! +${pts}`;
           state.maneuverTimer = 1.65;
         }
       }
@@ -1460,6 +1488,8 @@ export function stepSurferPhysics(
     state.airHeightM = 0;
     state.airVy = 0;
     state.airSpinRad = 0;
+    state.airPitchTweak = 0;
+    state.airRollTweak = 0;
     state.rideBarrelSec = 0;
     // Huge bonus for high-commitment Barrel Takeoff (popping up directly underneath the pitching barrel roof!)
     const poppedInBarrel =

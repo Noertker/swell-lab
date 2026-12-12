@@ -201,15 +201,15 @@ export function SurferAndBoard({
     const wipeSettle = wipeProg < 0.65 ? wipeProg / 0.65 : Math.max(0, 1 - (wipeProg - 0.65) / 0.35);
 
     const airBlend = Math.min(1, Math.max(0, s.airHeightM / 0.75)) * (1 - (isWipeout ? 1 : 0));
-    const airTweakPitch = airBlend * (s.airVy > 0 ? 0.34 : -0.26);
-    const airTweakRoll = airBlend * 0.32;
+    const airTweakPitch = airBlend * s.airPitchTweak;
+    const airTweakRoll = airBlend * s.airRollTweak;
 
     if (rootRef.current) {
       rootRef.current.position.set(s.x, s.y, s.z);
       rootRef.current.rotation.order = "YXZ";
       rootRef.current.rotation.y = -s.headingRad + s.airSpinRad;
       rootRef.current.rotation.x = s.pitchRad + airTweakPitch + wipeSettle * 1.45;
-      rootRef.current.rotation.z = -s.rollRad + airTweakRoll + wipeSettle * 3.1;
+      rootRef.current.rotation.z = -s.rollRad - airTweakRoll + wipeSettle * 3.1;
     }
 
     // ── Natural 2-Segment Articulated Surfer Animation ─────────────────────
