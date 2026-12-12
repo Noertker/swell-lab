@@ -1,0 +1,462 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  BathymetryConfig,
+  BoardConfig,
+  CameraMode,
+  CatchDifficulty,
+  CompPlayer,
+  CompScreen,
+  ControlInput,
+  GameMode,
+  SurferSimState,
+  SurferStats,
+  SwellConfig,
+  WaveScoreBreakdown,
+} from "./sim/types";
+import {
+  BOARD_PRESETS,
+  createInitialSurferState,
+  getLineupSpawn,
+  getWaveLaunchTime,
+} from "./sim/surfPhysics";
+import { PLAYER_COLORS, WAVES_PER_PLAYER } from "./sim/heatScoring";
+import { SurfScene } from "./scene/SurfScene";
+import { HudOverlay } from "./ui/HudOverlay";
+import { CompOverlays, LiveHeatHud } from "./ui/CompOverlays";
+
+class WebGPUErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="webgpu-error">
+          <h2>WebGPU Renderer Unavailable</h2>
+          <p>{this.state.error.message}</p>
+          <p>
+            This surf simulator uses <code>@threegpu/fiber</code> WebGPU compute shaders for the
+            spectral FFT ocean and breaking wave surface. Open it in a WebGPU-enabled browser.
+          </p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const DEFAULT_SWELL: SwellConfig = {
+  height: 2.3,
+  period: 15,
+  angleDeg: -12,
+  preset: "tropical",
+  barrelMode: true,
+};
+
+const DEFAULT_BATHY: BathymetryConfig = {
+  shape: "right-point",
+  slope: 0.062,
+  barDepth: 1.15,
+  barFocus: 0.55,
+};
+
+const DEFAULT_BOARD: BoardConfig = {
+  shape: "fish",
+  volumeL: BOARD_PRESETS.fish.defaultVolumeL,
+  lengthFt: BOARD_PRESETS.fish.defaultLengthFt,
+  rocker: BOARD_PRESETS.fish.defaultRocker,
+  color: BOARD_PRESETS.fish.defaultColor,
+};
+
+const DEFAULT_SURFER: SurferStats = {
+  strength: 68,
+  stamina: 72,
+  weightKg: 75,
+};
+
+const CAMERA_CYCLE: CameraMode[] = ["downline", "barrel", "pov"];
+
+export function App() {
+  const [swell, setSwell] = useState<SwellConfig>(DEFAULT_SWELL);
+  const [bathy, setBathy] = useState<BathymetryConfig>(DEFAULT_BATHY);
+  const [board, setBoard] = useState<BoardConfig>(DEFAULT_BOARD);
+  const [surfer, setSurfer] = useState<SurferStats>(DEFAULT_SURFER);
+  const [cameraMode, setCameraMode] = useState<CameraMode>("downline");
+  const [catchDifficulty, setCatchDifficulty] = useState<CatchDifficulty>("intermediate");
+  const [showBathyGrid, setShowBathyGrid] = useState(false);
+
+  // ── Multiplayer 5-Wave Competition State ──────────────────────────────
+  const [gameMode, setGameMode] = useState<GameMode>("comp");
+  const [compScreen, setCompScreen] = useState<CompScreen>("menu");
+  const [playerCount, setPlayerCount] = useState<number>(2);
+  const [playerNames, setPlayerNames] = useState<string[]>([
+    "Kelly",
+    "Carissa",
+    "John John",
+    "Stephanie",
+    "Gabriel",
+    "Caity",
+  ]);
+  const [players, setPlayers] = useState<CompPlayer[]>([]);
+  const [currentPlayerIdx, setCurrentPlayerIdx] = useState<number>(0);
+  const [currentRound, setCurrentRound] = useState<number>(1);
+  const [lastWaveResult, setLastWaveResult] = useState<{
+    player: CompPlayer;
+    wave: WaveScoreBreakdown;
+  } | null>(null);
+  const processedWaveIdRef = useRef<number>(0);
+
+  // Start immediately with a fresh Hero Wave rolling in ~26m behind the surfer!
+  const simTimeRef = useRef(getWaveLaunchTime(DEFAULT_BATHY, DEFAULT_SWELL));
+  const simStateRef = useRef<SurferSimState>(createInitialSurferState(DEFAULT_BATHY));
+  const [hudState, setHudState] = useState<SurferSimState>(() => ({ ...simStateRef.current }));
+
+  const inputRef = useRef<ControlInput>({
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    spaceDown: false,
+    spacePressCount: 0,
+    spacePressTimeMs: 0,
+    spaceReleaseTimeMs: 0,
+    popupTriggerCount: 0,
+  });
+
+  const handleResetLineup = useCallback(() => {
+    const spawn = getLineupSpawn(bathy);
+    const s = simStateRef.current;
+    s.phase = "waiting";
+    s.x = spawn.x;
+    s.z = spawn.z;
+    s.vx = 0;
+    s.vz = 0;
+    s.headingRad = 0;
+    s.railLean = 0;
+    s.bottomTurnDepth = 0;
+    s.bottomTurnPower = 0;
+    s.pitchRad = 0;
+    s.rollRad = 0;
+    s.stamina = 100;
+    s.isBursting = false;
+    s.standBlend = 0;
+    s.catchProgress = 0;
+    s.rideScore = 0;
+    s.offWaveSec = 0;
+    s.lipWindowSec = 0;
+    s.lipClimbDir = 0;
+    s.floaterSec = 0;
+    s.pumpPulse = 0;
+    s.snapPulse = 0;
+    s.pumpBoostMeter = 0;
+    s.maneuverTimer = 0;
+    s.sprayIntensity = 0;
+    s.activePaddleSec = 0;
+    s.banner = "WAVE LAUNCHED — PADDLE INTO POSITION!";
+    s.feedbackNote =
+      "Paddle freely anywhere (←/→ steer 360° · ↑ cruise · SPACE stroke/burst) · Meet the wave & pop up!";
+    // Launch a fresh single Hero Wave cleanly ~34m offshore so you can paddle to meet it!
+    simTimeRef.current = getWaveLaunchTime(bathy, swell);
+    setHudState({ ...s });
+  }, [bathy, swell]);
+
+  const setPlayerName = useCallback((idx: number, name: string) => {
+    setPlayerNames((prev) => {
+      const next = [...prev];
+      next[idx] = name;
+      return next;
+    });
+  }, []);
+
+  const buildFreshRoster = useCallback((): CompPlayer[] => {
+    return Array.from({ length: playerCount }, (_, idx) => ({
+      id: idx,
+      name: (playerNames[idx] || "").trim() || `Surfer ${idx + 1}`,
+      color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
+      waves: [],
+    }));
+  }, [playerCount, playerNames]);
+
+  const handleStartComp = useCallback(() => {
+    const roster = buildFreshRoster();
+    setGameMode("comp");
+    setPlayers(roster);
+    setCurrentPlayerIdx(0);
+    setCurrentRound(1);
+    setLastWaveResult(null);
+    processedWaveIdRef.current = simStateRef.current.lastCompletedWaveId;
+    handleResetLineup();
+    setCompScreen("ready");
+  }, [buildFreshRoster, handleResetLineup]);
+
+  const handleStartFreeSurf = useCallback(() => {
+    setGameMode("free");
+    setCompScreen("playing");
+    handleResetLineup();
+  }, [handleResetLineup]);
+
+  const handleDropInReady = useCallback(() => {
+    processedWaveIdRef.current = simStateRef.current.lastCompletedWaveId;
+    handleResetLineup();
+    setCompScreen("playing");
+  }, [handleResetLineup]);
+
+  const handleAdvanceFromSummary = useCallback(() => {
+    // Check if every player has completed all 5 waves
+    const allDone = players.length > 0 && players.every((p) => p.waves.length >= WAVES_PER_PLAYER);
+    if (allDone) {
+      setCompScreen("podium");
+      return;
+    }
+    const nextPlayerIdx = (currentPlayerIdx + 1) % players.length;
+    const nextRound = nextPlayerIdx === 0 ? currentRound + 1 : currentRound;
+    setCurrentPlayerIdx(nextPlayerIdx);
+    setCurrentRound(nextRound);
+    handleResetLineup();
+    setCompScreen("ready");
+  }, [players, currentPlayerIdx, currentRound, handleResetLineup]);
+
+  const handleRematch = useCallback(() => {
+    setPlayers((prev) => prev.map((p) => ({ ...p, waves: [] })));
+    setCurrentPlayerIdx(0);
+    setCurrentRound(1);
+    setLastWaveResult(null);
+    processedWaveIdRef.current = simStateRef.current.lastCompletedWaveId;
+    handleResetLineup();
+    setCompScreen("ready");
+  }, [handleResetLineup]);
+
+  const handleOpenMenu = useCallback(() => {
+    setCompScreen("menu");
+  }, []);
+
+  // Capture completed waves & takeoff wipeouts during active 5-Wave Comp Mode
+  useEffect(() => {
+    if (gameMode !== "comp" || compScreen !== "playing") return;
+    if (hudState.lastCompletedWaveId <= processedWaveIdRef.current) return;
+    const completed = hudState.lastCompletedWave;
+    if (!completed) return;
+
+    processedWaveIdRef.current = hudState.lastCompletedWaveId;
+    const activePlayer = players[currentPlayerIdx];
+    if (!activePlayer) return;
+
+    const scoredWave: WaveScoreBreakdown = {
+      ...completed,
+      waveNumber: activePlayer.waves.length + 1,
+    };
+
+    const updatedPlayers = players.map((p, idx) =>
+      idx === currentPlayerIdx ? { ...p, waves: [...p.waves, scoredWave] } : p,
+    );
+    setPlayers(updatedPlayers);
+    setLastWaveResult({
+      player: updatedPlayers[currentPlayerIdx],
+      wave: scoredWave,
+    });
+    setCompScreen("wave_summary");
+  }, [gameMode, compScreen, hudState.lastCompletedWaveId, hudState.lastCompletedWave, players, currentPlayerIdx]);
+
+  // Reposition cleanly when user switches bathymetry shape (e.g., A-Frame -> Right Point)
+  const prevShapeRef = useRef(bathy.shape);
+  useEffect(() => {
+    if (prevShapeRef.current !== bathy.shape) {
+      prevShapeRef.current = bathy.shape;
+      handleResetLineup();
+    }
+  }, [bathy.shape, handleResetLineup]);
+
+  // Global keyboard controls (Spacebar tap/hold, Arrows, R reset, C camera + Enter/Space on comp modals)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const targetTag = (e.target as HTMLElement | null)?.tagName;
+      if (targetTag === "INPUT" || targetTag === "TEXTAREA") return;
+
+      const code = e.code;
+      const inp = inputRef.current;
+
+      // Keyboard shortcuts for Comp Ready / Wave Summary screens
+      if (compScreen === "ready") {
+        if ((code === "Enter" || code === "Space") && !e.repeat) {
+          e.preventDefault();
+          handleDropInReady();
+        }
+        return;
+      }
+      if (compScreen === "wave_summary") {
+        if ((code === "Enter" || code === "Space") && !e.repeat) {
+          e.preventDefault();
+          handleAdvanceFromSummary();
+        }
+        return;
+      }
+      if (compScreen !== "playing") return;
+
+      if (
+        code === "Space" ||
+        code === "ArrowLeft" ||
+        code === "ArrowRight" ||
+        code === "ArrowUp" ||
+        code === "ArrowDown"
+      ) {
+        e.preventDefault();
+        if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+          document.activeElement.blur();
+        }
+      }
+
+      if (code === "ArrowLeft" || code === "KeyA") inp.left = true;
+      if (code === "ArrowRight" || code === "KeyD") inp.right = true;
+      if (code === "ArrowUp" || code === "KeyW") {
+        if (!inp.up && simStateRef.current.phase === "popup_ready") {
+          inp.popupTriggerCount += 1;
+        }
+        inp.up = true;
+      }
+      if (code === "ArrowDown" || code === "KeyS") inp.down = true;
+
+      if (code === "Space") {
+        if (!e.repeat && !inp.spaceDown) {
+          inp.spaceDown = true;
+          inp.spacePressCount += 1;
+          inp.spacePressTimeMs = performance.now();
+        }
+      }
+
+      if (code === "Enter" && !e.repeat) {
+        inp.popupTriggerCount += 1;
+      }
+
+      if (code === "KeyR" && !e.repeat) {
+        handleResetLineup();
+      }
+
+      if (code === "KeyC" && !e.repeat) {
+        setCameraMode((prev) => CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(prev) + 1) % CAMERA_CYCLE.length]);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const code = e.code;
+      const inp = inputRef.current;
+      if (code === "ArrowLeft" || code === "KeyA") inp.left = false;
+      if (code === "ArrowRight" || code === "KeyD") inp.right = false;
+      if (code === "ArrowUp" || code === "KeyW") inp.up = false;
+      if (code === "ArrowDown" || code === "KeyS") inp.down = false;
+      if (code === "Space") {
+        inp.spaceDown = false;
+        inp.spaceReleaseTimeMs = performance.now();
+      }
+    };
+
+    const onBlur = () => {
+      const inp = inputRef.current;
+      inp.left = false;
+      inp.right = false;
+      inp.up = false;
+      inp.down = false;
+      inp.spaceDown = false;
+    };
+
+    window.addEventListener("keydown", onKeyDown, { passive: false });
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [handleResetLineup, compScreen, handleDropInReady, handleAdvanceFromSummary]);
+
+  const simPaused = compScreen !== "playing";
+
+  return (
+    <div className="app-shell">
+      <div className="canvas-layer">
+        <WebGPUErrorBoundary>
+          <SurfScene
+            swell={swell}
+            bathy={bathy}
+            board={board}
+            surfer={surfer}
+            cameraMode={cameraMode}
+            catchDifficulty={catchDifficulty}
+            showBathyGrid={showBathyGrid}
+            simPaused={simPaused}
+            simTimeRef={simTimeRef}
+            simStateRef={simStateRef}
+            inputRef={inputRef}
+            onHudSync={setHudState}
+          />
+        </WebGPUErrorBoundary>
+      </div>
+
+      {compScreen !== "menu" && compScreen !== "podium" && (
+        <HudOverlay
+          swell={swell}
+          setSwell={setSwell}
+          bathy={bathy}
+          setBathy={setBathy}
+          board={board}
+          setBoard={setBoard}
+          surfer={surfer}
+          setSurfer={setSurfer}
+          cameraMode={cameraMode}
+          setCameraMode={setCameraMode}
+          catchDifficulty={catchDifficulty}
+          setCatchDifficulty={setCatchDifficulty}
+          showBathyGrid={showBathyGrid}
+          setShowBathyGrid={setShowBathyGrid}
+          hudState={hudState}
+          simTimeRef={simTimeRef}
+          simStateRef={simStateRef}
+          onResetLineup={handleResetLineup}
+          onOpenMenu={handleOpenMenu}
+          defaultPanelsOpen={gameMode === "free"}
+        />
+      )}
+
+      {gameMode === "comp" && compScreen === "playing" && (
+        <LiveHeatHud
+          players={players}
+          currentPlayerIdx={currentPlayerIdx}
+          currentRound={currentRound}
+          liveRideScore={hudState.phase === "riding" ? hudState.rideScore : 0}
+        />
+      )}
+
+      <CompOverlays
+        gameMode={gameMode}
+        screen={compScreen}
+        playerCount={playerCount}
+        setPlayerCount={setPlayerCount}
+        playerNames={playerNames}
+        setPlayerName={setPlayerName}
+        players={players}
+        currentPlayerIdx={currentPlayerIdx}
+        currentRound={currentRound}
+        lastWaveResult={lastWaveResult}
+        swell={swell}
+        setSwell={setSwell}
+        bathy={bathy}
+        setBathy={setBathy}
+        catchDifficulty={catchDifficulty}
+        setCatchDifficulty={setCatchDifficulty}
+        onStartComp={handleStartComp}
+        onStartFreeSurf={handleStartFreeSurf}
+        onDropInReady={handleDropInReady}
+        onAdvanceFromSummary={handleAdvanceFromSummary}
+        onRematch={handleRematch}
+        onOpenMenu={handleOpenMenu}
+      />
+    </div>
+  );
+}
+export default App;

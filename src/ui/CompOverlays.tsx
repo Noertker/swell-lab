@@ -1,0 +1,525 @@
+import type {
+  BathymetryConfig,
+  CatchDifficulty,
+  CompPlayer,
+  CompScreen,
+  GameMode,
+  SwellConfig,
+  WaveScoreBreakdown,
+} from "../sim/types";
+import {
+  COUNTED_WAVES,
+  WAVES_PER_PLAYER,
+  getCountedWaveIndices,
+  getPlayerBestWave,
+  getPlayerTotalJudge,
+  getPlayerTotalPoints,
+  getSortedStandings,
+} from "../sim/heatScoring";
+
+interface CompOverlaysProps {
+  gameMode: GameMode;
+  screen: CompScreen;
+  playerCount: number;
+  setPlayerCount: (n: number) => void;
+  playerNames: string[];
+  setPlayerName: (idx: number, name: string) => void;
+  players: CompPlayer[];
+  currentPlayerIdx: number;
+  currentRound: number; // 1..5
+  lastWaveResult: { player: CompPlayer; wave: WaveScoreBreakdown } | null;
+  swell: SwellConfig;
+  setSwell: React.Dispatch<React.SetStateAction<SwellConfig>>;
+  bathy: BathymetryConfig;
+  setBathy: React.Dispatch<React.SetStateAction<BathymetryConfig>>;
+  catchDifficulty: CatchDifficulty;
+  setCatchDifficulty: React.Dispatch<React.SetStateAction<CatchDifficulty>>;
+  onStartComp: () => void;
+  onStartFreeSurf: () => void;
+  onDropInReady: () => void;
+  onAdvanceFromSummary: () => void;
+  onRematch: () => void;
+  onOpenMenu: () => void;
+}
+
+export function CompOverlays({
+  gameMode,
+  screen,
+  playerCount,
+  setPlayerCount,
+  playerNames,
+  setPlayerName,
+  players,
+  currentPlayerIdx,
+  currentRound,
+  lastWaveResult,
+  swell,
+  setSwell,
+  bathy,
+  setBathy,
+  catchDifficulty,
+  setCatchDifficulty,
+  onStartComp,
+  onStartFreeSurf,
+  onDropInReady,
+  onAdvanceFromSummary,
+  onRematch,
+  onOpenMenu,
+}: CompOverlaysProps) {
+  const applyPreset = (id: "point" | "barrel" | "aframe" | "crumbler") => {
+    if (id === "point") {
+      setSwell((s) => ({ ...s, height: 2.3, period: 15, angleDeg: -14, preset: "tropical" }));
+      setBathy({ shape: "right-point", slope: 0.062, barDepth: 1.15, barFocus: 0.55 });
+    } else if (id === "barrel") {
+      setSwell((s) => ({ ...s, height: 2.8, period: 16, angleDeg: 16, preset: "golden", barrelMode: true }));
+      setBathy({ shape: "left-reef", slope: 0.105, barDepth: 0.85, barFocus: 0.72 });
+    } else if (id === "aframe") {
+      setSwell((s) => ({ ...s, height: 2.1, period: 13, angleDeg: 4, preset: "tropical" }));
+      setBathy({ shape: "a-frame", slope: 0.068, barDepth: 1.2, barFocus: 0.65 });
+    } else {
+      setSwell((s) => ({ ...s, height: 1.4, period: 10, angleDeg: -10, preset: "tropical" }));
+      setBathy({ shape: "right-point", slope: 0.034, barDepth: 1.8, barFocus: 0.45 });
+    }
+  };
+
+  // ── 1. START / MULTIPLAYER COMP SETUP MENU ─────────────────────────────
+  if (screen === "menu") {
+    return (
+      <div className="comp-backdrop">
+        <div className="comp-modal comp-menu-modal">
+          <div className="comp-header">
+            <div className="comp-badge">SWELL LAB · PRO HEAT</div>
+            <h1 className="comp-title">5-WAVE SURF COMPETITION</h1>
+            <p className="comp-sub">
+              Each surfer gets <strong>{WAVES_PER_PLAYER} waves</strong> (identical wave setup per round).
+              Your <strong>best {COUNTED_WAVES} count</strong>—the 2 lowest scores are dropped!
+            </p>
+          </div>
+
+          <div className="comp-section">
+            <div className="comp-label-row">
+              <span>NUMBER OF SURFERS</span>
+              <strong>{playerCount} {playerCount === 1 ? "Player" : "Players"}</strong>
+            </div>
+            <div className="player-count-grid">
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={`count-btn ${playerCount === n ? "active" : ""}`}
+                  onClick={() => setPlayerCount(n)}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="comp-section">
+            <div className="comp-label-row">
+              <span>SURFER ROSTER</span>
+              <span>Edit names below</span>
+            </div>
+            <div className="roster-grid">
+              {Array.from({ length: playerCount }, (_, idx) => (
+                <div key={idx} className="roster-input-wrap">
+                  <span
+                    className="roster-dot"
+                    style={{
+                      background: [
+                        "#38bdf8",
+                        "#f43f5e",
+                        "#34d399",
+                        "#fbbf24",
+                        "#a78bfa",
+                        "#fb923c",
+                      ][idx % 6],
+                    }}
+                  />
+                  <input
+                    type="text"
+                    className="roster-input"
+                    maxLength={18}
+                    value={playerNames[idx] ?? `Surfer ${idx + 1}`}
+                    onChange={(e) => setPlayerName(idx, e.target.value)}
+                    placeholder={`Surfer ${idx + 1}`}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="comp-settings-row">
+            <div className="comp-setting-col">
+              <div className="comp-mini-label">SPOT</div>
+              <div className="comp-mini-pills">
+                <button
+                  type="button"
+                  className={`mini-pill ${bathy.shape === "right-point" && swell.height > 1.8 ? "active" : ""}`}
+                  onClick={() => applyPreset("point")}
+                >
+                  Endless Pt
+                </button>
+                <button
+                  type="button"
+                  className={`mini-pill ${bathy.shape === "left-reef" ? "active" : ""}`}
+                  onClick={() => applyPreset("barrel")}
+                >
+                  Hollow Left
+                </button>
+                <button
+                  type="button"
+                  className={`mini-pill ${bathy.shape === "a-frame" ? "active" : ""}`}
+                  onClick={() => applyPreset("aframe")}
+                >
+                  A-Frame
+                </button>
+              </div>
+            </div>
+
+            <div className="comp-setting-col">
+              <div className="comp-mini-label">WAVE MODE</div>
+              <div className="comp-mini-pills">
+                <button
+                  type="button"
+                  className={`mini-pill ${swell.barrelMode === false ? "active" : ""}`}
+                  onClick={() => setSwell((s) => ({ ...s, barrelMode: false }))}
+                >
+                  Soft Glassy
+                </button>
+                <button
+                  type="button"
+                  className={`mini-pill ${swell.barrelMode !== false ? "active" : ""}`}
+                  onClick={() => setSwell((s) => ({ ...s, barrelMode: true }))}
+                >
+                  Barrel
+                </button>
+              </div>
+            </div>
+
+            <div className="comp-setting-col">
+              <div className="comp-mini-label">CATCH DIFFICULTY</div>
+              <div className="comp-mini-pills">
+                {(
+                  [
+                    { id: "easy", label: "Easy" },
+                    { id: "intermediate", label: "Mid" },
+                    { id: "advanced", label: "Pro" },
+                  ] as { id: CatchDifficulty; label: string }[]
+                ).map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className={`mini-pill ${catchDifficulty === d.id ? "active" : ""}`}
+                    onClick={() => setCatchDifficulty(d.id)}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="comp-actions-row">
+            <button type="button" className="btn-primary-cta" onClick={onStartComp}>
+              🏆 START 5-WAVE HEAT
+            </button>
+            <button type="button" className="btn-secondary-cta" onClick={onStartFreeSurf}>
+              🌊 Free Surf Sandbox
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── 2. UP-NEXT TURN READY CARD ─────────────────────────────────────────
+  if (gameMode === "comp" && screen === "ready") {
+    const activePlayer = players[currentPlayerIdx];
+    const standings = getSortedStandings(players);
+    return (
+      <div className="comp-backdrop comp-backdrop-light">
+        <div className="comp-modal comp-turn-modal">
+          <div className="turn-round-tag">
+            ROUND {currentRound} OF {WAVES_PER_PLAYER} · WAVE {currentRound} / {WAVES_PER_PLAYER}
+          </div>
+          <div className="turn-player-hero">
+            <span className="turn-dot" style={{ background: activePlayer.color }} />
+            <h2>{activePlayer.name}</h2>
+          </div>
+          <p className="comp-sub">
+            Paddle into position, catch the wave, and link deep bottom turns, top snaps, cutbacks &amp; barrels!
+          </p>
+
+          {players.length > 1 && (
+            <div className="mini-leaderboard">
+              {standings.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className={`lb-row ${p.id === activePlayer.id ? "lb-row-active" : ""}`}
+                >
+                  <span className="lb-rank">#{idx + 1}</span>
+                  <span className="lb-dot" style={{ background: p.color }} />
+                  <span className="lb-name">{p.name}</span>
+                  <span className="lb-waves">
+                    {p.waves.length}/{WAVES_PER_PLAYER} waves
+                  </span>
+                  <strong className="lb-pts">{getPlayerTotalPoints(p).toLocaleString()} pts</strong>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="comp-actions-row">
+            <button type="button" className="btn-primary-cta" onClick={onDropInReady}>
+              🏄 PADDLE OUT — WAVE {currentRound} [ENTER]
+            </button>
+            <button type="button" className="btn-secondary-cta" onClick={onOpenMenu}>
+              Menu
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── 3. WAVE SCORE JUDGE BREAKDOWN CARD ─────────────────────────────────
+  if (gameMode === "comp" && screen === "wave_summary" && lastWaveResult) {
+    const { player, wave } = lastWaveResult;
+    const isLastWaveOfHeat = players.every((p) => p.waves.length >= WAVES_PER_PLAYER);
+    const judgeTier =
+      wave.judgeScore >= 9.0
+        ? "tier-excellent"
+        : wave.judgeScore >= 6.5
+          ? "tier-good"
+          : wave.judgeScore >= 3.5
+            ? "tier-fair"
+            : "tier-low";
+
+    return (
+      <div className="comp-backdrop comp-backdrop-light">
+        <div className="comp-modal comp-score-modal">
+          <div className="turn-round-tag">
+            <span className="lb-dot" style={{ background: player.color, display: "inline-block", marginRight: 6 }} />
+            {player.name.toUpperCase()} · WAVE {wave.waveNumber} / {WAVES_PER_PLAYER} SCORED
+          </div>
+
+          <div className="judge-hero-row">
+            <div className={`judge-score-circle ${judgeTier}`}>
+              <span className="judge-num">{wave.judgeScore.toFixed(1)}</span>
+              <span className="judge-denom">/ 10</span>
+            </div>
+            <div className="judge-hero-meta">
+              <div className="judge-total-pts">{wave.totalPoints.toLocaleString()} PTS</div>
+              <div className="judge-highlight">{wave.highlight}</div>
+              <div className="judge-sub-pts">
+                Length +{wave.lengthPts} · Speed +{wave.speedPts} · Maneuvers +{wave.maneuverPts}
+                {wave.barrelPts > 0 ? ` · Barrel +${wave.barrelPts}` : ""}
+              </div>
+            </div>
+          </div>
+
+          <div className="score-stat-grid">
+            <div className="score-stat-box">
+              <span>RIDE LENGTH</span>
+              <strong>{wave.rideDistanceM} m</strong>
+              <small>{wave.rideTimeSec}s</small>
+            </div>
+            <div className="score-stat-box">
+              <span>TOP SPEED</span>
+              <strong>{wave.maxSpeedMs} m/s</strong>
+              <small>{wave.pumps} pumps</small>
+            </div>
+            <div className="score-stat-box">
+              <span>BOTTOM TURNS</span>
+              <strong>{wave.bottomTurns}</strong>
+              <small>{wave.powerCombos} combos</small>
+            </div>
+            <div className="score-stat-box">
+              <span>SNAPS &amp; CUTBACKS</span>
+              <strong>{wave.topSnaps + wave.cutbacks}</strong>
+              <small>
+                {wave.topSnaps} snap · {wave.cutbacks} cut
+              </small>
+            </div>
+            <div className="score-stat-box">
+              <span>FLOATERS</span>
+              <strong>{wave.floaters}</strong>
+              <small>lip rides</small>
+            </div>
+            <div className="score-stat-box">
+              <span>BARREL TIME</span>
+              <strong>{wave.barrelTimeSec}s</strong>
+              <small>{wave.barrelPts > 0 ? "shacked!" : "open face"}</small>
+            </div>
+          </div>
+
+          <div className="comp-actions-row">
+            <button type="button" className="btn-primary-cta" onClick={onAdvanceFromSummary}>
+              {isLastWaveOfHeat ? "🏆 VIEW FINAL PODIUM [ENTER]" : "NEXT TURN → [ENTER]"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── 4. FINAL 5-WAVE PODIUM / HEAT CHAMPION SCREEN ──────────────────────
+  if (gameMode === "comp" && screen === "podium") {
+    const standings = getSortedStandings(players);
+    const champ = standings[0];
+
+    return (
+      <div className="comp-backdrop">
+        <div className="comp-modal comp-podium-modal">
+          <div className="comp-header">
+            <div className="comp-badge">🏆 HEAT COMPLETE · ALL {WAVES_PER_PLAYER} WAVES SCORED</div>
+            <h1 className="comp-title" style={{ color: champ.color }}>
+              {champ.name} WINS!
+            </h1>
+            <p className="comp-sub">
+              Best {COUNTED_WAVES} of {WAVES_PER_PLAYER} waves (2 lowest dropped):{" "}
+              <strong>{getPlayerTotalPoints(champ).toLocaleString()} PTS</strong> ·{" "}
+              <strong>{getPlayerTotalJudge(champ).toFixed(1)} / 30</strong> judge total · Best Wave{" "}
+              <strong>{getPlayerBestWave(champ).toFixed(1)} / 10</strong>
+            </p>
+          </div>
+
+          <div className="podium-table">
+            {standings.map((p, rank) => {
+              const totalPts = getPlayerTotalPoints(p);
+              const totalJudge = getPlayerTotalJudge(p);
+              const counted = getCountedWaveIndices(p);
+              const bestRideM = p.waves.reduce((m, w) => Math.max(m, w.rideDistanceM), 0);
+              const totalManeuvers = p.waves.reduce(
+                (sum, w) => sum + w.bottomTurns + w.topSnaps + w.cutbacks + w.floaters,
+                0,
+              );
+              return (
+                <div
+                  key={p.id}
+                  className={`podium-row ${rank === 0 ? "podium-row-champ" : ""}`}
+                >
+                  <div className="podium-rank-badge">
+                    {rank === 0 ? "🥇" : rank === 1 ? "🥈" : rank === 2 ? "🥉" : `#${rank + 1}`}
+                  </div>
+                  <div className="podium-player-col">
+                    <div className="podium-name-line">
+                      <span className="lb-dot" style={{ background: p.color }} />
+                      <strong>{p.name}</strong>
+                      <span className="podium-extra">
+                        Longest {bestRideM}m · {totalManeuvers} maneuvers
+                      </span>
+                    </div>
+                    <div className="podium-wave-chips">
+                      {p.waves.map((w, wi) => {
+                        const isDropped = !counted.has(wi);
+                        return (
+                          <span
+                            key={wi}
+                            className={`wave-chip ${
+                              isDropped
+                                ? "wave-chip-dropped"
+                                : w.judgeScore >= 8
+                                  ? "wave-chip-hot"
+                                  : ""
+                            }`}
+                            title={`${isDropped ? "[DROPPED] " : ""}${w.highlight} (${w.totalPoints} pts)`}
+                          >
+                            W{wi + 1}: <b>{w.judgeScore.toFixed(1)}</b>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="podium-score-col">
+                    <strong>{totalPts.toLocaleString()} pts</strong>
+                    <span>{totalJudge.toFixed(1)} / 30 (top 3)</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="comp-actions-row">
+            <button type="button" className="btn-primary-cta" onClick={onRematch}>
+              🔁 REMATCH (SAME SURFERS)
+            </button>
+            <button type="button" className="btn-secondary-cta" onClick={onOpenMenu}>
+              Change Players / Setup
+            </button>
+            <button type="button" className="btn-secondary-cta" onClick={onStartFreeSurf}>
+              🌊 Free Surf
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+}
+
+/**
+ * Compact Live Comp Scoreboard Pill shown unobtrusively during active Comp gameplay.
+ */
+export function LiveHeatHud({
+  players,
+  currentPlayerIdx,
+  currentRound,
+  liveRideScore,
+}: {
+  players: CompPlayer[];
+  currentPlayerIdx: number;
+  currentRound: number;
+  liveRideScore: number;
+}) {
+  const active = players[currentPlayerIdx];
+  if (!active) return null;
+
+  return (
+    <div className="live-heat-pill">
+      <div className="live-heat-active">
+        <span className="lb-dot" style={{ background: active.color }} />
+        <div className="live-heat-who">
+          <strong>{active.name}</strong>
+          <span>
+            WAVE {currentRound} / {WAVES_PER_PLAYER}
+            {liveRideScore > 0 ? ` · LIVE +${Math.round(liveRideScore)}` : ""}
+          </span>
+        </div>
+      </div>
+      <div className="live-heat-scores">
+        {players.map((p) => {
+          const counted = getCountedWaveIndices(p);
+          return (
+            <div
+              key={p.id}
+              className={`lh-player ${p.id === active.id ? "lh-player-active" : ""}`}
+            >
+              <span className="lh-dot" style={{ background: p.color }} />
+              <span className="lh-name">{p.name}</span>
+              <span className="lh-chips">
+                {Array.from({ length: WAVES_PER_PLAYER }, (_, wi) => {
+                  const w = p.waves[wi];
+                  const isDropped = w !== undefined && !counted.has(wi);
+                  return (
+                    <span
+                      key={wi}
+                      className={`lh-pip ${
+                        isDropped ? "lh-pip-dropped" : w ? "lh-pip-done" : ""
+                      }`}
+                    >
+                      {w ? w.judgeScore.toFixed(1) : "·"}
+                    </span>
+                  );
+                })}
+              </span>
+              <strong className="lh-total">{getPlayerTotalJudge(p).toFixed(1)}</strong>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

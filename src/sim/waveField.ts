@@ -1,0 +1,444 @@
+import type {
+  BathymetryConfig,
+  BreakerType,
+  SwellConfig,
+  WaveClassification,
+  WaveSample,
+} from "./types";
+
+const G = 9.81;
+const TWO_PI = Math.PI * 2;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Water depth (meters) at world position (x, z).
+ * Coordinate convention:
+ *   +z = offshore (deep water)
+ *   -z = toward beach (emerges at z = -112)
+ *   +x = surfer's right (down-the-line on Right Point)
+ *   -x = surfer's left  (down-the-line on Left Reef)
+ *
+ * Mirrored identically in the WebGPU Hero Wave TSL shader!
+ */
+export function getBathymetryDepth(
+  x: number,
+  z: number,
+  bathy: BathymetryConfig,
+): number {
+  const { shape, slope, barDepth, barFocus } = bathy;
+
+  const distFromShore = Math.max(0, z + 112);
+  const baseDepth = distFromShore * (0.036 + slope * 0.48);
+
+  const barHalfWidthX = 68 - barFocus * 22;
+  const barHalfWidthZ = clamp(20 - slope * 55, 8, 22);
+
+  let zBar = 4;
+  let ridgeInfluence = 0;
+
+  if (shape === "a-frame") {
+    zBar = 16 - Math.abs(x) * (0.28 + barFocus * 0.22);
+    const dx = x / (barHalfWidthX * 1.9);
+    const dz = (z - zBar) / (barHalfWidthZ * 1.15);
+    ridgeInfluence = Math.exp(-(dx * dx * 0.32 + dz * dz));
+  } else if (shape === "right-point") {
+    // Diagonal point reef: outer peak at x = -115, z = +26 peeling smoothly to x = +145, z = -90!
+    zBar = 26 - (x + 115) * (0.32 + barFocus * 0.22);
+    const dz = (z - zBar) / (barHalfWidthZ * 1.2);
+    const xMask = smoothstep(185, 130, x) * smoothstep(-165, -115, x);
+    ridgeInfluence = Math.exp(-(dz * dz)) * (0.25 + 0.75 * xMask);
+  } else if (shape === "left-reef") {
+    // Mirror diagonal reef: outer peak at x = +115, z = +26 peeling left to x = -145, z = -90!
+    zBar = 26 + (x - 115) * (0.32 + barFocus * 0.22);
+    const dz = (z - zBar) / (barHalfWidthZ * 1.2);
+    const xMask = smoothstep(-185, -130, x) * smoothstep(165, 115, x);
+    ridgeInfluence = Math.exp(-(dz * dz)) * (0.25 + 0.75 * xMask);
+  } else {
+    zBar = 4 + Math.cos(x * 0.065) * (5.0 * barFocus);
+    const dz = (z - zBar) / barHalfWidthZ;
+    ridgeInfluence = Math.exp(-(dz * dz)) * 0.95;
+  }
+
+  const offshoreFade = smoothstep(82, 28, z);
+  const shoreFade = smoothstep(-108, -86, z);
+  const weight = clamp(ridgeInfluence * offshoreFade * shoreFade, 0, 0.92);
+
+  const targetDepth = Math.max(0.35, barDepth + Math.max(0, z - zBar) * slope * 0.35);
+  const blended = baseDepth * (1 - weight) + targetDepth * weight;
+
+  return Math.max(0.12, Math.min(22, blended));
+}
+
+/**
+ * Classifies the breaking wave regime using the coastal Iribarren number.
+ */
+export function classifyWave(
+  swell: SwellConfig,
+  bathy: BathymetryConfig,
+): WaveClassification {
+  const L0 = (G * swell.period * swell.period) / TWO_PI;
+  const c0 = (G * swell.period) / TWO_PI;
+
+  const barAbruptness = clamp((2.2 - bathy.barDepth) * 0.028, 0, 0.05);
+  const effSlope = bathy.slope + barAbruptness;
+  const steepness = Math.max(0.002, swell.height / L0);
+  const iribarren = effSlope / Math.sqrt(steepness);
+
+  const periodBoost = 1 + clamp((swell.period - 8) * 0.036, -0.06, 0.45);
+  const shoalFactor = clamp(Math.pow(7.2 / Math.max(0.65, bathy.barDepth), 0.28), 1.0, 1.72);
+  const breakHeightM = Math.min(
+    swell.height * shoalFactor * periodBoost,
+    Math.max(1.2, bathy.barDepth * 2.1 + swell.height * 0.55),
+  );
+
+  const breakDepth = Math.max(0.85, bathy.barDepth + 0.35);
+  const waveSpeedPeakMs = Math.sqrt(G * (breakDepth + breakHeightM * 0.38));
+
+  let basePeel = 45;
+  if (bathy.shape === "a-frame") basePeel = 52 - bathy.barFocus * 14;
+  else if (bathy.shape === "right-point" || bathy.shape === "left-reef")
+    basePeel = 40 - bathy.barFocus * 12;
+  else basePeel = 68 - bathy.barFocus * 16;
+
+  const peelAngleDeg = clamp(basePeel - Math.abs(swell.angleDeg) * 0.25, 22, 82);
+
+  let type: BreakerType;
+  let label: string;
+  let description: string;
+
+  if (iribarren < 0.48) {
+    type = "spilling";
+    label = "Spilling Crumbler";
+    description =
+      "Gentle rolling crest with forgiving entry. Glides smoothly on longboards, mid-lengths, and twin fish.";
+  } else if (iribarren < 1.15) {
+    type = "peeling";
+    label = "Clean Peeler";
+    description =
+      "Crisp glassy wall with lively pocket drive. Ideal for carving down the line and rhythmic pumping.";
+  } else if (iribarren < 2.05) {
+    type = "plunging";
+    label = "Hollow Barrel";
+    description =
+      "Thick curling lip pitches out over a deep concave tube. Burst early, angle takeoff, and pump through the pocket!";
+  } else {
+    type = "slab";
+    label = "Heavy Ledge Slab";
+    description =
+      "Abrupt shallow-shelf jack-up with a steep vertical drop. High rocker + angled burst takeoff essential.";
+  }
+
+  return {
+    iribarren,
+    type,
+    label,
+    description,
+    breakHeightM,
+    wavelengthDeepM: L0,
+    waveSpeedDeepMs: c0,
+    waveSpeedPeakMs,
+    peelAngleDeg,
+  };
+}
+
+/**
+ * Single-Hero-Wave (Wave-Pool Style) travel parameters!
+ * Instead of cluttered overlapping periodic waves, ONE ultra-detailed wave
+ * rolls cleanly from offshore (startZ) across the reef to the beach (endZ),
+ * then smoothly resets for the next wave.
+ */
+export function getHeroWaveKinematics(swell: SwellConfig) {
+  // Base propagation speed (m/s): slightly gentler in Barrel mode so real rail-carving physics can make exits!
+  const barrelSlow = swell.barrelMode === false ? 1.0 : 0.86;
+  const speedMs = clamp((3.6 + (swell.period - 6) * 0.145) * barrelSlow, 3.1, 5.8);
+  // Half-width of the solitary wave packet (front face tight & steep, back slope wider)
+  const frontWidthM = clamp(4.6 + swell.period * 0.24, 6.0, 9.5);
+  const backWidthM = clamp(9.5 + swell.period * 0.52, 12.5, 20.0);
+  // Start well offshore at z = +115m -> march all the way to beach z = -114m (~229m total run!)
+  // Gives plenty of open ocean to paddle out, position, and meet incoming swells anywhere!
+  const startZ = 115;
+  const endZ = -114;
+  const cycleDist = startZ - endZ;
+  const cycleSec = cycleDist / speedMs;
+  return { speedMs, frontWidthM, backWidthM, startZ, endZ, cycleDist, cycleSec };
+}
+
+/**
+ * Returns the world Z coordinate of the single active Hero Wave's reference crest line
+ * at `time`, along with its sequential wave index.
+ */
+export function getHeroWaveState(
+  time: number,
+  swell: SwellConfig,
+): { heroWaveZ: number; waveIndex: number; speedMs: number } {
+  const { speedMs, startZ, cycleDist, cycleSec } = getHeroWaveKinematics(swell);
+  const rawCycles = time / cycleSec;
+  const waveIndex = Math.floor(rawCycles);
+  const frac = rawCycles - waveIndex;
+  const heroWaveZ = startZ - frac * cycleDist;
+  return { heroWaveZ, waveIndex, speedMs };
+}
+
+/**
+ * Evaluates the EXACT Single Hero Wave surface, hollow barrel curl, normal,
+ * orbital velocity, and foam at world (x, z, time).
+ * Mirrored 1-to-1 inside the high-density WebGPU Hero Wave TSL shader!
+ */
+export function sampleWaveField(
+  x: number,
+  z: number,
+  time: number,
+  swell: SwellConfig,
+  bathy: BathymetryConfig,
+  waveClass?: WaveClassification,
+): WaveSample {
+  const wc = waveClass ?? classifyWave(swell, bathy);
+  const depth = getBathymetryDepth(x, z, bathy);
+  const kin = getHeroWaveKinematics(swell);
+  const hero = getHeroWaveState(time, swell);
+
+  const angleRad = (swell.angleDeg * Math.PI) / 180;
+  const dirX = Math.sin(angleRad);
+  const dirZ = -Math.cos(angleRad); // wave travels toward -Z
+
+  // Depth-dependent refraction bend: shallow water slows the crest, wrapping the wave
+  // organically around the sandbar / point-break reef!
+  const depthRatio = clamp(depth / 8.0, 0.14, 1.0);
+  const cFactor = Math.sqrt(depthRatio);
+  const refractLagM = (1.0 - cFactor) * (7.5 + bathy.barFocus * 4.5);
+
+  // Reference crest anchor along swell travel axis
+  const waveAnchorTravel = -hero.heroWaveZ * Math.cos(angleRad);
+  const pointTravel = x * dirX + z * dirZ;
+
+  // Signed distance `s` (meters) from the local refracted wave crest:
+  //   s = 0  -> exact peak of the crest
+  //   s > 0  -> FRONT FACE (shoreward of crest — the surfable wall & front trough!)
+  //   s < 0  -> BACK SLOPE (seaward behind crest — slopes gently to calm ocean)
+  const s = pointTravel - (waveAnchorTravel - refractLagM);
+
+  // Local shoaling height: wave jacks up tall and STAYS UP cleanly over the sandbar/reef!
+  const periodFactor = 1.0 + clamp((swell.period - 8) * 0.032, -0.06, 0.4);
+  const shoalAmp = clamp(Math.pow(7.2 / Math.max(0.65, depth), 0.27), 0.9, 1.72);
+  let H = swell.height * 1.08 * shoalAmp * periodFactor;
+
+  // Shoaling steepness progression (used for clean steep glassy wall shaping — no crumbling collapse!)
+  const breakRatio = H / Math.max(0.5, depth);
+  const breaking = smoothstep(0.65, 1.45, breakRatio);
+
+  // Smooth fade only right at the dry sandy shoreline; wave stays proud & unbroken across the reef!
+  const innerDecay = smoothstep(-110, -82, z);
+  H = H * (0.18 + 0.82 * innerDecay);
+
+  // Steepness & Hollow Barrel curl progression (matches SurfOcean.tsx 1-to-1!)
+  const hollowness = clamp((wc.iribarren - 0.35) / 0.85, 0.0, 1.0);
+  const steepGain = smoothstep(0.1, 0.9, breaking) * (0.35 + 0.65 * hollowness);
+  const barrelFade = smoothstep(-98, -64, z);
+  const coastFade = 1 - smoothstep(185, 320, Math.abs(x));
+  const barrelActive = swell.barrelMode === false ? 0 : 1;
+  const curl =
+    barrelActive *
+    smoothstep(0.24, 0.86, breaking) *
+    (0.18 + 0.82 * hollowness) *
+    barrelFade *
+    coastFade;
+
+  // ── Surfable Inner-Wall Profile (matches the lower/concave riding branch of the C-barrel!) ──
+  // When curl > 0, the overhanging roof (s0 ∈ [0.6, 1.9]) pitches OVER the surfer's head while
+  // the surfer rides cleanly on the monotone concave inner wall & front trough underneath!
+  const frontScale = kin.frontWidthM * (1.06 - 0.34 * steepGain);
+  const backScale = kin.backWidthM * 1.08;
+  const troughAmp = 0.2 * (0.5 + 0.5 * steepGain);
+
+  // Monotone horizontal shift for the concave inner bowl (matches SurfOcean.tsx 1-to-1, NEVER folds!)
+  const evalSurfableShift = (sv: number) => {
+    const sb = smoothstep(-5.2, 5.2, sv);
+    const ws = backScale + (frontScale - backScale) * sb;
+    const ub = sv / ws;
+    const cb = Math.exp(-ub * ub * 1.38);
+    const arch = Math.exp(-Math.pow((sv - 0.15) / (frontScale * 0.42), 2));
+    const scoop = Math.exp(-Math.pow((sv - frontScale * 0.46) / (frontScale * 0.36), 2));
+    return frontScale * (0.08 * cb + 0.12 * steepGain * arch - 0.24 * curl * scoop);
+  };
+
+  const evalSurfableHeight = (sv: number) => {
+    const sb = smoothstep(-5.2, 5.2, sv);
+    const ws = backScale + (frontScale - backScale) * sb;
+    const ub = sv / ws;
+    const cb = Math.exp(-ub * ub * 1.38);
+    const tm = smoothstep(0, frontScale * 0.72, sv);
+    const tu = (sv - frontScale * 1.16) / (frontScale * 0.82);
+    return H * (cb - troughAmp * tm * Math.exp(-tu * tu));
+  };
+
+  // Exact Eulerian-to-Lagrangian inversion along the surfable concave inner wall
+  let s0 = s;
+  for (let iter = 0; iter < 4; iter++) {
+    const lf = evalSurfableShift(s0);
+    const f = s0 + lf - s;
+    const dLf = (evalSurfableShift(s0 + 0.05) - evalSurfableShift(s0 - 0.05)) * 10;
+    const df = Math.max(0.28, 1 + dLf);
+    s0 -= f / df;
+  }
+
+  const sideBlend = smoothstep(-5.2, 5.2, s0);
+  const wScale = backScale + (frontScale - backScale) * sideBlend;
+  const uBell = s0 / wScale;
+  const crestBell = Math.exp(-uBell * uBell * 1.38);
+
+  const height = evalSurfableHeight(s0);
+
+  // Horizontal forward displacement of the pitching lip crown (for lip-mist particle placement)
+  const lipForward = evalSurfableShift(s0) + curl * H * 1.15 * Math.exp(-Math.pow((s0 - 0.9) / 1.15, 2));
+  const dispX = dirX * lipForward;
+  const dispZ = dirZ * lipForward;
+
+  // Exact world-space derivative dH/ds_world on the concave inner wall (clamped denominator so steep
+  // hollow pockets read an authentic surfable 35-48° without spiking to 85° false-pearl slopes!)
+  const dHdS0 = (evalSurfableHeight(s0 + 0.16) - evalSurfableHeight(s0 - 0.16)) / 0.32;
+  const dLfS0 = (evalSurfableShift(s0 + 0.16) - evalSurfableShift(s0 - 0.16)) / 0.32;
+  const dHdS = dHdS0 / Math.max(0.75, 1 + dLfS0);
+  const crestCore = crestBell;
+  const frontWallMask = s0 >= 0 ? clamp(smoothstep(frontScale * 1.55, 0, s0), 0, 1) : 0;
+
+  // Cross-slope from bathymetry refraction gradient
+  const eps = 1.5;
+  const dPlus = getBathymetryDepth(x + eps, z, bathy);
+  const dMinus = getBathymetryDepth(x - eps, z, bathy);
+  const dDepthDx = (dPlus - dMinus) / (2 * eps);
+
+  const dHdX = dHdS * dirX - dDepthDx * 0.06 * H * crestCore;
+  const dHdZ = dHdS * dirZ;
+  const invLen = 1 / Math.sqrt(dHdX * dHdX + 1 + dHdZ * dHdZ);
+  const nx = -dHdX * invLen;
+  const ny = invLen;
+  const nz = -dHdZ * invLen;
+
+  // Front face steepness in degrees (authentic surfable range: 15-30° mellow, 34-48° hollow barrel!)
+  const rawSlope = s0 >= -0.8 ? Math.max(0, -dHdS) : 0;
+  const faceSlopeDeg = clamp((Math.atan(rawSlope * 0.72) * 180) / Math.PI, 0, 48);
+
+  // Local phase speed (slows gracefully over shallow reef!)
+  const phaseSpeed = clamp(hero.speedMs * (0.8 + 0.25 * cFactor), 3.1, 6.4);
+
+  // Orbital water velocity: strong forward push on the face/crest, subtle draw up the trough
+  const orbitalMag = (H / Math.max(1.0, depth)) * phaseSpeed * 0.38;
+  const orbitalPush = (crestCore - 0.18 * (1 - crestCore) * frontWallMask) * orbitalMag;
+  const orbitalVx = dirX * orbitalPush;
+  const orbitalVz = dirZ * orbitalPush;
+
+  // Normalized crestFactor (-1 in front trough, +1 at crest peak, 0 on calm flat ocean)
+  const crestFactor =
+    s0 >= 0
+      ? clamp(crestCore * 1.15 - (1 - crestCore) * frontWallMask * 0.55, -0.65, 1.0)
+      : clamp(crestCore - (1 - crestCore) * 0.4, -0.4, 1.0);
+
+  // frontFaceFactor: +1 on active surfable front wall, 0 far away, -1 on back slope
+  const frontFaceFactor =
+    s0 >= -0.6 && s0 <= frontScale * 1.45
+      ? clamp(smoothstep(-0.6, 0.4, s0) * smoothstep(frontScale * 1.45, frontScale * 0.3, s0), 0, 1)
+      : s0 < -0.6 && s0 > -backScale * 1.2
+        ? -smoothstep(-backScale * 1.2, -1.2, s0)
+        : 0;
+
+  // Pure glassy unbroken wave (no breaking foam smear)
+  const foam = 0;
+
+  // Exact Parabolic Barrel Lip Ceiling & Guillotine Impact Zone (matches SurfOcean.tsx 1-to-1!)
+  let barrelLipHeightM: number | null = null;
+  let barrelLipHitZone = false;
+  if (barrelActive > 0 && curl > 0.32) {
+    const crownAnchorS = -0.35 + evalSurfableShift(-0.35);
+    const yCrown = evalSurfableHeight(-0.35);
+    // Wider barrel throw clears the entire riding face & lands cleanly out in the lower trough!
+    const throwDist = curl * (frontScale * 0.68 + H * 0.34);
+    const sRel = s - crownAnchorS;
+    if (throwDist > 1.4 && sRel >= 0 && sRel <= throwDist * 1.06) {
+      const u = clamp(sRel / throwDist, 0, 1);
+      const v = clamp(Math.asin(u) / (Math.PI * 0.55), 0, 1);
+      const crownArch = curl * H * 0.12 * Math.sin(Math.min(1, v * 1.45) * Math.PI);
+      const fall = curl * (yCrown + H * 0.18) * Math.pow(Math.max(0.0001, v), 2.45);
+      const lipY = yCrown + crownArch - fall;
+      // Only expose lip height as a collision hazard on the steepest descending tip (v >= 0.82)
+      // leaving a huge wide-open hollow barrel cavern where the surfer can safely tuck & race out!
+      barrelLipHeightM = v >= 0.82 ? lipY : null;
+      // Crisp falling waterfall guillotine impact line right at the splashdown zone (curl >= 0.62)
+      barrelLipHitZone = curl >= 0.62 && sRel >= throwDist * 0.92 && sRel <= throwDist * 1.03;
+    }
+  }
+
+  return {
+    height,
+    dispX,
+    dispZ,
+    nx,
+    ny,
+    nz,
+    depth,
+    faceSlopeDeg,
+    breaking,
+    curl,
+    foam,
+    orbitalVx,
+    orbitalVz,
+    phaseSpeed,
+    crestFactor,
+    frontFaceFactor,
+    signedDistFromCrest: s0,
+    barrelLipHeightM,
+    barrelLipHitZone,
+    waveIndex: hero.waveIndex,
+  };
+}
+
+/**
+ * Distance & ETA from (x, z) to the approaching single Hero Wave crest.
+ */
+export function getNextApproachingWaveInfo(
+  x: number,
+  z: number,
+  time: number,
+  swell: SwellConfig,
+  bathy: BathymetryConfig,
+): { distM: number; etaSec: number; isSetWave: boolean } {
+  const depth = getBathymetryDepth(x, z, bathy);
+  const kin = getHeroWaveKinematics(swell);
+  const hero = getHeroWaveState(time, swell);
+
+  const angleRad = (swell.angleDeg * Math.PI) / 180;
+  const dirX = Math.sin(angleRad);
+  const dirZ = -Math.cos(angleRad);
+  const depthRatio = clamp(depth / 8.0, 0.14, 1.0);
+  const cFactor = Math.sqrt(depthRatio);
+  const refractLagM = (1.0 - cFactor) * (7.5 + bathy.barFocus * 4.5);
+
+  const waveAnchorTravel = -hero.heroWaveZ * Math.cos(angleRad);
+  const pointTravel = x * dirX + z * dirZ;
+  // s > 0 means the wave crest is still offshore BEHIND the surfer (approaching!)
+  let s = pointTravel - (waveAnchorTravel - refractLagM);
+  if (s < -4) {
+    // This wave already passed; distance to next cycle's wave!
+    s += kin.cycleDist;
+  }
+  const distM = Math.max(0, s);
+  const etaSec = distM / Math.max(1, hero.speedMs);
+  return { distM, etaSec, isSetWave: true };
+}
+
+export function getNextApproachingWaveDist(
+  x: number,
+  z: number,
+  time: number,
+  swell: SwellConfig,
+  bathy: BathymetryConfig,
+): number {
+  return getNextApproachingWaveInfo(x, z, time, swell, bathy).distM;
+}
