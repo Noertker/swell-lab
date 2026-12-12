@@ -30,7 +30,7 @@ export interface WaveScoreBreakdown {
   pumps: number;
   barrelTimeSec: number;
   barrelTakeoff?: boolean;
-  endReason: "completed" | "peeled" | "shoulder" | "wipeout";
+  endReason: "completed" | "peeled" | "shoulder" | "wipeout" | "shark";
   // Component points breakdown
   lengthPts: number;
   speedPts: number;
@@ -302,6 +302,18 @@ export interface SurferSimState {
   /** Residual 180° tailslide revert angle (radians) smoothly unwinding on water after a clean Reverse landing */
   revertSpinRad: number;
   lastAirTriggerCount: number;
+  /** Seconds ridden straight without carving a turn (triggers shark chase -> board theft!) */
+  straightLineSec: number;
+  /** 0..1 shark approach urgency (0 = patrolling, 0.1..0.99 = stalking/closing in, 1 = stealing board!) */
+  sharkThreat: number;
+  /** True while a shark has snatched the surfer's surfboard and is swimming away with it! */
+  boardStolen: boolean;
+  /** Elapsed seconds since the shark snatched the board (drives lunge & getaway animation) */
+  sharkStealElapsed: number;
+  /** World position & heading where the shark snatched the board */
+  sharkStealX: number;
+  sharkStealZ: number;
+  sharkStealHeading: number;
   /** Incremented whenever a wave ride ends or wipes out so Comp Mode captures the exact breakdown */
   lastCompletedWaveId: number;
   lastCompletedWave: WaveScoreBreakdown | null;

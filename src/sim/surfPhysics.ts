@@ -359,6 +359,13 @@ export function createInitialSurferState(bathy: BathymetryConfig): SurferSimStat
     airBufferSec: 0,
     revertSpinRad: 0,
     lastAirTriggerCount: 0,
+    straightLineSec: 0,
+    sharkThreat: 0,
+    boardStolen: false,
+    sharkStealElapsed: 0,
+    sharkStealX: spawn.x,
+    sharkStealZ: spawn.z,
+    sharkStealHeading: 0,
     lastCompletedWaveId: 0,
     lastCompletedWave: null,
   };
@@ -532,9 +539,12 @@ export function stepSurferPhysics(
   state.maneuverTimer = Math.max(0, state.maneuverTimer - clampedDt);
   state.activePaddleSec = Math.max(0, state.activePaddleSec - clampedDt);
 
-  // ── Recovery states: Wipeout / Missed ─────────────────────────────────
+  // ── Recovery states: Wipeout / Missed / Shark Board Theft ─────────────
   if (state.phase === "wipeout" || state.phase === "missed") {
     state.recoveryTimer -= clampedDt;
+    if (state.boardStolen) {
+      state.sharkStealElapsed += clampedDt;
+    }
     state.vx *= Math.exp(-3.0 * clampedDt);
     state.vz *= Math.exp(-3.0 * clampedDt);
     state.x += state.vx * clampedDt;
@@ -553,13 +563,18 @@ export function stepSurferPhysics(
     state.airPitchTweak = 0;
     state.airRollTweak = 0;
     state.revertSpinRad = 0;
+    state.straightLineSec = 0;
     state.stamina = Math.min(100, state.stamina + clampedDt * 22);
     state.isBursting = false;
     state.sprayIntensity = state.phase === "wipeout" ? Math.max(0, state.recoveryTimer * 0.4) : 0;
 
     if (state.recoveryTimer <= 0) {
       const spawn = getLineupSpawn(bathy);
+      const wasStolen = state.boardStolen;
       state.phase = "waiting";
+      state.boardStolen = false;
+      state.sharkThreat = 0;
+      state.sharkStealElapsed = 0;
       // In Free Surf, stay right where you are in the ocean so you bob right up and paddle back out!
       // Only reset deep shoreward wipeouts in Comp Mode.
       if (gameMode === "comp" && state.z < -26) {
@@ -572,8 +587,9 @@ export function stepSurferPhysics(
       }
       state.catchProgress = 0;
       state.attemptPeakSpeedMs = 0;
-      state.banner =
-        gameMode === "free"
+      state.banner = wasStolen
+        ? "FRESH BOARD DROPPED — CARVE TURNS TO KEEP SHARKS AWAY!"
+        : gameMode === "free"
           ? "BACK ON BOARD — PADDLE OUT! (D TO DUCK DIVE)"
           : "BACK IN THE LINEUP";
     }
@@ -1292,8 +1308,67 @@ export function stepSurferPhysics(
     state.rideScore = liveEval.totalPoints;
     state.bestScore = Math.max(state.bestScore, liveEval.totalPoints);
 
+    // ── SHARK CHASE: Riding Straight Too Long Without Turning! ───────────
+    // If you cruise straight without carving a turn (`|railLean| < 0.28`), a shark locks onto your tail
+    // after 3.8s and lunges up to STEAL YOUR SURFBOARD at 7.5s! Carve a turn to shake it off!
+    const activelyCarving =
+      Math.abs(state.railLean) >= 0.34 ||
+      state.snapPulse > 0.08 ||
+      airborneNow ||
+      Math.abs(state.revertSpinRad) > 0.1;
+    if (activelyCarving) {
+      state.straightLineSec = Math.max(0, state.straightLineSec - clampedDt * 4.5);
+    } else if (state.rideTimeSec > 0.8) {
+      state.straightLineSec += clampedDt;
+    }
+
+    state.sharkThreat = clamp((state.straightLineSec - 3.6) / 3.9, 0, 1);
+
+    if (state.straightLineSec >= 7.5) {
+      const breakdown = evaluateWaveScore({
+        rideDistanceM: state.rideDistanceM,
+        rideTimeSec: state.rideTimeSec,
+        maxSpeedMs: state.maxRideSpeedMs,
+        bottomTurns: state.rideBottomTurns,
+        topSnaps: state.rideTopSnaps,
+        powerCombos: state.ridePowerCombos,
+        cutbacks: state.rideCutbacks,
+        floaters: state.rideFloaters,
+        airs: state.rideAirs,
+        pumps: state.ridePumps,
+        barrelTimeSec: state.rideBarrelSec,
+        barrelTakeoff: state.rideBarrelTakeoff,
+        endReason: "shark",
+      });
+      state.lastCompletedWave = breakdown;
+      state.lastCompletedWaveId += 1;
+      state.bestScore = Math.max(state.bestScore, breakdown.totalPoints);
+
+      state.phase = "wipeout";
+      state.recoveryTimer = 2.4;
+      state.boardStolen = true;
+      state.sharkThreat = 1;
+      state.sharkStealElapsed = 0;
+      state.sharkStealX = state.x;
+      state.sharkStealZ = state.z;
+      state.sharkStealHeading = state.headingRad;
+      state.straightLineSec = 0;
+      state.inBarrel = false;
+      state.stallBlend = 0;
+      state.sprayIntensity = 1.0;
+      state.banner = "🦈 SHARK STOLE YOUR BOARD!!";
+      state.feedbackNote =
+        "You rode straight too long without turning! Carve ←/→ turns to shake the shark next time!";
+      return state;
+    }
+
     if (state.maneuverTimer > 0 && state.maneuverBanner) {
       state.banner = state.maneuverBanner;
+    } else if (state.sharkThreat > 0.12) {
+      state.banner =
+        state.sharkThreat > 0.65
+          ? "🦈 SHARK RIGHT BEHIND YOU — CARVE ←/→ NOW!!"
+          : "🦈 SHARK ON YOUR TAIL — TURN TO SHAKE IT!";
     } else if (state.floaterSec > 0.18) {
       state.banner = "FLOATING THE LIP — DROP BACK IN!";
     } else if (canLaunchAir) {
@@ -1613,6 +1688,9 @@ export function stepSurferPhysics(
     state.airPitchTweak = 0;
     state.airRollTweak = 0;
     state.revertSpinRad = 0;
+    state.straightLineSec = 0;
+    state.sharkThreat = 0;
+    state.boardStolen = false;
     state.rideBarrelSec = 0;
     // Huge bonus for high-commitment Barrel Takeoff (popping up directly underneath the pitching barrel roof!)
     const poppedInBarrel =

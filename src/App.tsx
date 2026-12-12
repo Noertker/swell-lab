@@ -192,6 +192,10 @@ export function App() {
     s.airBufferSec = 0;
     s.revertSpinRad = 0;
     s.airCooldown = 0;
+    s.straightLineSec = 0;
+    s.sharkThreat = 0;
+    s.boardStolen = false;
+    s.sharkStealElapsed = 0;
     s.banner = "AT THE PEAK — PADDLE INTO POSITION!";
     s.feedbackNote =
       "Paddle freely anywhere (←/→ steer 360° · ↑ cruise · SPACE burst · D duck dive) · Meet the wave & pop up!";
@@ -330,7 +334,7 @@ export function App() {
     return () => window.clearInterval(interval);
   }, [gameMode, compScreen]);
 
-  // End the Comp turn cleanly if the 30s pop-up timer hits 0 without popping up
+  // End the Comp turn with a Shark Board-Theft animation if the 30s pop-up timer hits 0!
   useEffect(() => {
     if (
       gameMode !== "comp" ||
@@ -345,6 +349,20 @@ export function App() {
     if (!activePlayer) return;
 
     turnEndedRef.current = true;
+    const s = simStateRef.current;
+    // Trigger the live 3D shark lunge & board-theft getaway before showing the score card!
+    s.phase = "wipeout";
+    s.recoveryTimer = 2.6;
+    s.boardStolen = true;
+    s.sharkThreat = 1;
+    s.sharkStealElapsed = 0;
+    s.sharkStealX = s.x;
+    s.sharkStealZ = s.z;
+    s.sharkStealHeading = s.headingRad;
+    s.sprayIntensity = 1.0;
+    s.banner = "🦈 TIME'S UP — SHARK STOLE YOUR BOARD!!";
+    s.feedbackNote = "30s clock expired! A shark snatched your board and swam away with it!";
+
     const expiredWave: WaveScoreBreakdown = {
       waveNumber: activePlayer.waves.length + 1,
       judgeScore: 0.0,
@@ -357,14 +375,16 @@ export function App() {
       powerCombos: 0,
       cutbacks: 0,
       floaters: 0,
+      airs: 0,
       pumps: 0,
       barrelTimeSec: 0,
-      endReason: "wipeout",
+      barrelTakeoff: false,
+      endReason: "shark",
       lengthPts: 0,
       speedPts: 0,
       maneuverPts: 0,
       barrelPts: 0,
-      highlight: "30s pop-up clock expired — no wave caught!",
+      highlight: "🦈 Time's up! A shark swam off with your surfboard!",
     };
 
     const updatedPlayers = players.map((p, idx) =>
@@ -375,8 +395,12 @@ export function App() {
       player: updatedPlayers[currentPlayerIdx],
       wave: expiredWave,
     });
-    setCompScreen("wave_summary");
-  }, [gameMode, compScreen, compPopUpTimeLeft, players, currentPlayerIdx]);
+    clearWipeoutSummaryTimer();
+    wipeoutSummaryTimerRef.current = window.setTimeout(() => {
+      wipeoutSummaryTimerRef.current = null;
+      setCompScreen("wave_summary");
+    }, 1850);
+  }, [gameMode, compScreen, compPopUpTimeLeft, players, currentPlayerIdx, clearWipeoutSummaryTimer]);
 
   // Capture completed waves & takeoff wipeouts during active 5-Wave Comp Mode
   useEffect(() => {
@@ -404,14 +428,17 @@ export function App() {
       player: updatedPlayers[currentPlayerIdx],
       wave: scoredWave,
     });
-    // On wipeout, let the crash & board-tumble animation play visibly for ~1.1s before showing the score card!
+    // On wipeout or shark board-theft, let the animation play visibly before showing the score card!
     // Stored in a dedicated ref (NOT returned from useEffect cleanup!) so updating `players` never cancels it!
-    if (scoredWave.endReason === "wipeout") {
+    if (scoredWave.endReason === "wipeout" || scoredWave.endReason === "shark") {
       clearWipeoutSummaryTimer();
-      wipeoutSummaryTimerRef.current = window.setTimeout(() => {
-        wipeoutSummaryTimerRef.current = null;
-        setCompScreen("wave_summary");
-      }, 1150);
+      wipeoutSummaryTimerRef.current = window.setTimeout(
+        () => {
+          wipeoutSummaryTimerRef.current = null;
+          setCompScreen("wave_summary");
+        },
+        scoredWave.endReason === "shark" ? 1850 : 1150,
+      );
       return;
     }
     setCompScreen("wave_summary");
@@ -557,6 +584,11 @@ export function App() {
             catchDifficulty={catchDifficulty}
             graphicsQuality={graphicsQuality}
             gameMode={gameMode}
+            compSharkUrgency={
+              gameMode === "comp" && compScreen === "playing" && hudState.phase !== "riding"
+                ? Math.max(0, Math.min(1, (9 - compPopUpTimeLeft) / 9))
+                : 0
+            }
             showBathyGrid={showBathyGrid}
             simPaused={simPaused}
             simTimeRef={simTimeRef}

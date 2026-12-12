@@ -18,6 +18,7 @@ import { classifyWave, sampleWaveField } from "../sim/waveField";
 import { getLineupSpawn, getWaveLaunchTime, stepSurferPhysics } from "../sim/surfPhysics";
 import { OCEAN_PRESETS, SurfOcean } from "./SurfOcean";
 import { SeabedAndBeach } from "./SeabedAndBeach";
+import { Sharks } from "./Sharks";
 import { SurferAndBoard } from "./SurferAndBoard";
 
 interface SurfSceneProps {
@@ -29,6 +30,7 @@ interface SurfSceneProps {
   catchDifficulty: CatchDifficulty;
   graphicsQuality: GraphicsQuality;
   gameMode: GameMode;
+  compSharkUrgency?: number;
   showBathyGrid: boolean;
   simPaused?: boolean;
   simTimeRef: React.MutableRefObject<number>;
@@ -75,7 +77,7 @@ function SimulationRig({
   simStateRef,
   inputRef,
   onHudSync,
-}: Omit<SurfSceneProps, "showBathyGrid" | "graphicsQuality">) {
+}: Omit<SurfSceneProps, "showBathyGrid" | "graphicsQuality" | "compSharkUrgency">) {
   const { camera } = useThree();
   const waveClass = useMemo(() => classifyWave(swell, bathy), [swell, bathy]);
   const hudAccum = useRef(0);
@@ -330,6 +332,17 @@ export function SurfScene(props: SurfSceneProps) {
           board={props.board}
           simStateRef={props.simStateRef}
           hideSurferBody={props.cameraMode === "pov"}
+        />
+
+        {/* Patrol & Hunter Sharks (chase straight-liners & steal your board if 30s expires!) */}
+        <Sharks
+          swell={props.swell}
+          bathy={props.bathy}
+          board={props.board}
+          proRealism={props.catchDifficulty === "advanced"}
+          compUrgency={props.compSharkUrgency ?? 0}
+          simTimeRef={props.simTimeRef}
+          simStateRef={props.simStateRef}
         />
 
         {/* Physics Step + Barrel & Down-the-Line Camera Rig */}

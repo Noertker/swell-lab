@@ -3,11 +3,13 @@ import { useFrame } from "@react-three/fiber";
 import {
   BufferGeometry,
   Color,
+  ExtrudeGeometry,
   Float32BufferAttribute,
   Group,
   InstancedMesh,
   Matrix4,
   Quaternion,
+  Shape,
   Vector3,
 } from "three/webgpu";
 import type { BoardConfig, SurferSimState } from "../sim/types";
@@ -123,6 +125,65 @@ function buildSurfboardGeometry(board: BoardConfig): BufferGeometry {
   return geom;
 }
 
+/**
+ * Builds a sleek, swept-back curved dolphin / keel surfboard fin using Shape + ExtrudeGeometry.
+ * Oriented in board local space: base along Z (front at -Z, trailing rake toward +Z), blade pointing down (-Y).
+ */
+function buildSurfFinGeometry(
+  baseLen: number,
+  depth: number,
+  thickness: number,
+  style: "dolphin" | "keel" | "single",
+): BufferGeometry {
+  const shape = new Shape();
+  // Shape XY lies in world ZY after rotateY(-PI/2):
+  //   shape +X -> board +Z (aft/tail), shape +Y -> board +Y (up into board hull, blade goes -Y)
+  const frontX = -baseLen * 0.5;
+  const backX = baseLen * 0.5;
+  const tipX =
+    style === "keel"
+      ? backX + baseLen * 0.24
+      : style === "single"
+        ? backX + baseLen * 0.36
+        : backX + baseLen * 0.3;
+  const tipY = -depth;
+
+  shape.moveTo(frontX, 0.015);
+  // Swept curved leading edge down to the raked fin tip
+  shape.bezierCurveTo(
+    frontX + baseLen * (style === "keel" ? 0.36 : 0.28),
+    -depth * (style === "keel" ? 0.62 : 0.44),
+    tipX - baseLen * (style === "keel" ? 0.26 : 0.34),
+    tipY * 0.94,
+    tipX,
+    tipY,
+  );
+  // Concave swept trailing edge curving smoothly back up to the rear base
+  shape.bezierCurveTo(
+    tipX - baseLen * (style === "keel" ? 0.02 : 0.14),
+    tipY * 0.54,
+    backX - baseLen * (style === "keel" ? 0.04 : 0.18),
+    -depth * 0.28,
+    backX,
+    0.015,
+  );
+  shape.closePath();
+
+  const extrude = new ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: thickness * 0.45,
+    bevelSize: Math.min(0.008, thickness * 0.7),
+    bevelSegments: 2,
+    curveSegments: 14,
+  });
+  // Center thickness around Z=0, then rotate so shape +X -> board +Z (tail) and thickness -> board X
+  extrude.translate(0, 0, -thickness * 0.5);
+  extrude.rotateY(-Math.PI / 2);
+  extrude.computeVertexNormals();
+  return extrude;
+}
+
 interface SprayParticle {
   x: number;
   y: number;
@@ -143,6 +204,7 @@ export function SurferAndBoard({
   hideSurferBody = false,
 }: SurferAndBoardProps) {
   const rootRef = useRef<Group>(null);
+  const boardGroupRef = useRef<Group>(null);
   const surferRigRef = useRef<Group>(null);
   const pelvisRef = useRef<Group>(null);
   const spineRef = useRef<Group>(null);
@@ -170,7 +232,20 @@ export function SurferAndBoard({
   const boardLengthM = board.lengthFt * 0.3048 * 1.18;
 
   const boardGeom = useMemo(() => buildSurfboardGeometry(board), [board]);
+  const singleFinGeom = useMemo(() => buildSurfFinGeometry(0.24, 0.25, 0.012, "single"), []);
+  const keelFinGeom = useMemo(() => buildSurfFinGeometry(0.25, 0.16, 0.01, "keel"), []);
+  const thrusterCenterGeom = useMemo(() => buildSurfFinGeometry(0.16, 0.17, 0.009, "dolphin"), []);
+  const thrusterSideGeom = useMemo(() => buildSurfFinGeometry(0.15, 0.16, 0.009, "dolphin"), []);
+
   useEffect(() => () => boardGeom.dispose(), [boardGeom]);
+  useEffect(() => {
+    return () => {
+      singleFinGeom.dispose();
+      keelFinGeom.dispose();
+      thrusterCenterGeom.dispose();
+      thrusterSideGeom.dispose();
+    };
+  }, [singleFinGeom, keelFinGeom, thrusterCenterGeom, thrusterSideGeom]);
 
   const particles = useRef<SprayParticle[]>(
     Array.from({ length: SPRAY_COUNT }, () => ({
@@ -203,6 +278,10 @@ export function SurferAndBoard({
     const airBlend = Math.min(1, Math.max(0, s.airHeightM / 0.45)) * (1 - (isWipeout ? 1 : 0));
     const airTweakPitch = airBlend * s.airPitchTweak;
     const airTweakRoll = airBlend * s.airRollTweak;
+
+    if (boardGroupRef.current) {
+      boardGroupRef.current.visible = !s.boardStolen;
+    }
 
     if (rootRef.current) {
       rootRef.current.position.set(s.x, s.y, s.z);
@@ -481,52 +560,65 @@ export function SurferAndBoard({
     <>
       {/* Surfer + Surfboard Root */}
       <group ref={rootRef}>
-        {/* Procedurally Sculpted 3D Surfboard */}
-        <mesh key={boardGeom.uuid} geometry={boardGeom} castShadow receiveShadow>
-          <meshStandardMaterial vertexColors roughness={0.22} metalness={0.08} />
-        </mesh>
-
-        {/* Tail Traction Pad */}
-        <mesh position={[0, 0.068, boardLengthM * 0.32]} rotation={[0.04, 0, 0]}>
-          <boxGeometry args={[0.26, 0.012, 0.36]} />
-          <meshStandardMaterial color="#18181b" roughness={0.95} />
-        </mesh>
-
-        {/* Bottom Fins (Thruster / Twin Keel / Single Log Fin) */}
-        {spec.fins === "single" && (
-          <mesh position={[0, -0.09, boardLengthM * 0.38]}>
-            <boxGeometry args={[0.018, 0.22, 0.22]} />
-            <meshStandardMaterial color="#0f172a" roughness={0.35} />
+        {/* Surfboard + Traction Pad + Fins (hidden when a shark steals your board!) */}
+        <group ref={boardGroupRef}>
+          {/* Procedurally Sculpted 3D Surfboard */}
+          <mesh key={boardGeom.uuid} geometry={boardGeom} castShadow receiveShadow>
+            <meshStandardMaterial vertexColors roughness={0.22} metalness={0.08} />
           </mesh>
-        )}
-        {spec.fins === "twin" && (
-          <>
-            <mesh position={[-0.16, -0.075, boardLengthM * 0.36]} rotation={[0, 0.08, 0.1]}>
-              <boxGeometry args={[0.016, 0.17, 0.24]} />
-              <meshStandardMaterial color="#1e293b" roughness={0.35} />
+
+          {/* Tail Traction Pad */}
+          <mesh position={[0, 0.068, boardLengthM * 0.32]} rotation={[0.04, 0, 0]}>
+            <boxGeometry args={[0.26, 0.012, 0.36]} />
+            <meshStandardMaterial color="#18181b" roughness={0.95} />
+          </mesh>
+
+          {/* Sculpted Swept Surfboard Fins (Dolphin Thruster / Retro Twin Keel / Classic Single Fin) */}
+          {spec.fins === "single" && (
+            <mesh position={[0, 0.01, boardLengthM * 0.36]} geometry={singleFinGeom}>
+              <meshStandardMaterial color="#0f172a" roughness={0.28} metalness={0.1} />
             </mesh>
-            <mesh position={[0.16, -0.075, boardLengthM * 0.36]} rotation={[0, -0.08, -0.1]}>
-              <boxGeometry args={[0.016, 0.17, 0.24]} />
-              <meshStandardMaterial color="#1e293b" roughness={0.35} />
-            </mesh>
-          </>
-        )}
-        {spec.fins === "thruster" && (
-          <>
-            <mesh position={[0, -0.075, boardLengthM * 0.42]}>
-              <boxGeometry args={[0.014, 0.15, 0.15]} />
-              <meshStandardMaterial color="#0f172a" roughness={0.35} />
-            </mesh>
-            <mesh position={[-0.13, -0.07, boardLengthM * 0.33]} rotation={[0, 0.08, 0.1]}>
-              <boxGeometry args={[0.014, 0.14, 0.14]} />
-              <meshStandardMaterial color="#0f172a" roughness={0.35} />
-            </mesh>
-            <mesh position={[0.13, -0.07, boardLengthM * 0.33]} rotation={[0, -0.08, -0.1]}>
-              <boxGeometry args={[0.014, 0.14, 0.14]} />
-              <meshStandardMaterial color="#0f172a" roughness={0.35} />
-            </mesh>
-          </>
-        )}
+          )}
+          {spec.fins === "twin" && (
+            <>
+              <mesh
+                position={[-0.16, 0.01, boardLengthM * 0.33]}
+                rotation={[0, 0.07, 0.12]}
+                geometry={keelFinGeom}
+              >
+                <meshStandardMaterial color="#1e293b" roughness={0.28} metalness={0.1} />
+              </mesh>
+              <mesh
+                position={[0.16, 0.01, boardLengthM * 0.33]}
+                rotation={[0, -0.07, -0.12]}
+                geometry={keelFinGeom}
+              >
+                <meshStandardMaterial color="#1e293b" roughness={0.28} metalness={0.1} />
+              </mesh>
+            </>
+          )}
+          {spec.fins === "thruster" && (
+            <>
+              <mesh position={[0, 0.01, boardLengthM * 0.4]} geometry={thrusterCenterGeom}>
+                <meshStandardMaterial color="#0f172a" roughness={0.28} metalness={0.1} />
+              </mesh>
+              <mesh
+                position={[-0.13, 0.01, boardLengthM * 0.31]}
+                rotation={[0, 0.08, 0.13]}
+                geometry={thrusterSideGeom}
+              >
+                <meshStandardMaterial color="#0f172a" roughness={0.28} metalness={0.1} />
+              </mesh>
+              <mesh
+                position={[0.13, 0.01, boardLengthM * 0.31]}
+                rotation={[0, -0.08, -0.13]}
+                geometry={thrusterSideGeom}
+              >
+                <meshStandardMaterial color="#0f172a" roughness={0.28} metalness={0.1} />
+              </mesh>
+            </>
+          )}
+        </group>
 
         {/* Articulated 2-Segment 3D Surfer (hidden in First-Person POV so head never clips lens!) */}
         <group ref={surferRigRef} visible={!hideSurferBody}>

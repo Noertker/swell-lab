@@ -25,7 +25,7 @@ export interface RideMetricsInput {
   pumps: number;
   barrelTimeSec: number;
   barrelTakeoff?: boolean;
-  endReason: "completed" | "peeled" | "shoulder" | "wipeout";
+  endReason: "completed" | "peeled" | "shoulder" | "wipeout" | "shark";
 }
 
 /**
@@ -35,7 +35,7 @@ export function evaluateWaveScore(
   input: RideMetricsInput,
   waveNumber = 1,
 ): WaveScoreBreakdown {
-  if (input.endReason === "wipeout" && input.rideTimeSec < 0.6) {
+  if ((input.endReason === "wipeout" || input.endReason === "shark") && input.rideTimeSec < 0.6) {
     return {
       waveNumber,
       judgeScore: 0.0,
@@ -52,12 +52,15 @@ export function evaluateWaveScore(
       pumps: 0,
       barrelTimeSec: 0,
       barrelTakeoff: false,
-      endReason: "wipeout",
+      endReason: input.endReason,
       lengthPts: 0,
       speedPts: 0,
       maneuverPts: 0,
       barrelPts: 0,
-      highlight: "Wipeout on the drop — shake it off!",
+      highlight:
+        input.endReason === "shark"
+          ? "🦈 Time's up! A shark swam off with your board!"
+          : "Wipeout on the drop — shake it off!",
     };
   }
 
@@ -99,16 +102,21 @@ export function evaluateWaveScore(
   const barrelTakeoffBonus = input.barrelTakeoff ? 2200 : 0;
   const barrelPts = Math.round(input.barrelTimeSec * 1350 + barrelTakeoffBonus);
 
-  // Clean finish bonus when exiting cleanly; 45% penalty if knocked off by the barrel lip mid-ride!
+  // Clean finish bonus when exiting cleanly; 45% penalty if knocked off by lip or shark mid-ride!
   const finishBonus = input.endReason === "completed" && input.rideDistanceM > 25 ? 250 : 0;
   const rawTotal = Math.max(0, lengthPts + speedPts + maneuverPts + barrelPts + finishBonus);
-  const totalPoints = input.endReason === "wipeout" ? Math.round(rawTotal * 0.55) : rawTotal;
+  const totalPoints =
+    input.endReason === "wipeout" || input.endReason === "shark"
+      ? Math.round(rawTotal * 0.55)
+      : rawTotal;
 
   // Exact 20,000-point = 10.0 judge scale (1.0 judge point per 2,000 pts -> 10,000 pts = 5.0)!
   const judgeScore = Math.min(10, Math.round((totalPoints / 2000) * 10) / 10);
 
   let highlight = "Trimmed down the line — link turns & snaps to score higher!";
-  if (input.endReason === "wipeout") {
+  if (input.endReason === "shark") {
+    highlight = "🦈 A shark stole your board! Carve turns to shake it!";
+  } else if (input.endReason === "wipeout") {
     highlight = "Knocked off by the barrel lip! Make the exit for full points!";
   } else if (judgeScore >= 9.5) {
     highlight = "PERFECT-RANGE RIDE! Legendary tube & power surfing!";
