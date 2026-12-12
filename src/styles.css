@@ -1553,3 +1553,196 @@ body,
   color: #94a3b8;
   background: rgba(15, 23, 42, 0.45);
 }
+
+/* ── Named Surf Break Presets & Comp Round Forecast Card ──────────────── */
+.spot-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.spot-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 28, 46, 0.72);
+  color: #e2e8f0;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.14s ease;
+}
+
+.spot-preset-btn strong {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.spot-preset-btn span {
+  font-size: 9.5px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.spot-preset-btn:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(14, 165, 233, 0.15);
+}
+
+.spot-preset-btn.active {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.24);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.3);
+}
+
+.comp-settings-row-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.round-break-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(10, 26, 44, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.round-break-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.round-break-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.round-break-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.round-break-title strong {
+  font-size: 13.5px;
+  color: #f8fafc;
+}
+
+.round-break-sub {
+  font-weight: 600;
+  color: #7dd3fc;
+  font-size: 12px;
+}
+
+.round-break-loc {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.round-break-specs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rb-spec {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.rb-spec span {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #64748b;
+}
+
+.rb-spec strong {
+  font-size: 11.5px;
+  color: #f1f5f9;
+}
+
+.rb-spec small {
+  font-size: 9.5px;
+  color: #94a3b8;
+}
+
+.round-break-science {
+  font-size: 11px;
+  line-height: 1.38;
+  color: #cbd5e1;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(14, 165, 233, 0.11);
+  border-left: 3px solid #38bdf8;
+}
+
+.round-break-science strong {
+  color: #7dd3fc;
+}
+
+.ready-board-btn {
+  position: relative;
+}
+
+.ready-board-btn.recommended {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.board-match-pill {
+  position: absolute;
+  top: -7px;
+  right: 4px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #fef3c7;
+  background: rgba(217, 119, 6, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.8);
+}
+
+.chip-spot-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 5px 7px;
+  text-align: left;
+}
+
+.chip-spot-btn span {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f1f5f9;
+  line-height: 1.15;
+}
+
+.chip-spot-btn small {
+  font-size: 9.5px;
+  color: #94a3b8;
+  line-height: 1.1;
+}
+
+.chip-spot-btn.active {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.25);
+}

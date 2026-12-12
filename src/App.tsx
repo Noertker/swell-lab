@@ -22,6 +22,11 @@ import {
   getWaveLaunchTime,
 } from "./sim/surfPhysics";
 import { PLAYER_COLORS, WAVES_PER_PLAYER } from "./sim/heatScoring";
+import {
+  type CompRoundBreak,
+  generateCompTour,
+  getPresetById,
+} from "./sim/compTour";
 import { SurfScene } from "./scene/SurfScene";
 import { HudOverlay } from "./ui/HudOverlay";
 import { CompOverlays, LiveHeatHud } from "./ui/CompOverlays";
@@ -110,6 +115,8 @@ export function App() {
   const [players, setPlayers] = useState<CompPlayer[]>([]);
   const [currentPlayerIdx, setCurrentPlayerIdx] = useState<number>(0);
   const [currentRound, setCurrentRound] = useState<number>(1);
+  const [compTour, setCompTour] = useState<CompRoundBreak[]>(() => generateCompTour());
+  const [activeSpotId, setActiveSpotId] = useState<string>("steamer-lane");
   const [lastWaveResult, setLastWaveResult] = useState<{
     player: CompPlayer;
     wave: WaveScoreBreakdown;
@@ -150,59 +157,78 @@ export function App() {
     airTriggerCount: 0,
   });
 
-  const handleResetLineup = useCallback(() => {
-    const spawn = getLineupSpawn(bathy);
-    const s = simStateRef.current;
-    s.phase = "waiting";
-    s.x = spawn.x;
-    s.z = spawn.z;
-    s.vx = 0;
-    s.vz = 0;
-    s.headingRad = 0;
-    s.railLean = 0;
-    s.bottomTurnDepth = 0;
-    s.bottomTurnPower = 0;
-    s.pitchRad = 0;
-    s.rollRad = 0;
-    s.stamina = 100;
-    s.isBursting = false;
-    s.standBlend = 0;
-    s.catchProgress = 0;
-    s.rideScore = 0;
-    s.offWaveSec = 0;
-    s.lipWindowSec = 0;
-    s.lipClimbDir = 0;
-    s.floaterSec = 0;
-    s.pumpPulse = 0;
-    s.snapPulse = 0;
-    s.pumpBoostMeter = 0;
-    s.maneuverTimer = 0;
-    s.sprayIntensity = 0;
-    s.activePaddleSec = 0;
-    s.inBarrel = false;
-    s.stallBlend = 0;
-    s.duckDiveTimer = 0;
-    s.duckDiveDepth = 0;
-    s.duckDiveCooldown = 0;
-    s.airHeightM = 0;
-    s.airVy = 0;
-    s.airSpinRad = 0;
-    s.airPitchTweak = 0;
-    s.airRollTweak = 0;
-    s.airBufferSec = 0;
-    s.revertSpinRad = 0;
-    s.airCooldown = 0;
-    s.straightLineSec = 0;
-    s.sharkThreat = 0;
-    s.boardStolen = false;
-    s.sharkStealElapsed = 0;
-    s.banner = "AT THE PEAK — PADDLE INTO POSITION!";
-    s.feedbackNote =
-      "Paddle freely anywhere (←/→ steer 360° · ↑ cruise · SPACE burst · D duck dive) · Meet the wave & pop up!";
-    // Launch a fresh single Hero Wave cleanly ~34m offshore so you can paddle to meet it!
-    simTimeRef.current = getWaveLaunchTime(bathy, swell);
-    setHudState({ ...s });
-  }, [bathy, swell]);
+  const prevShapeRef = useRef(bathy.shape);
+
+  const handleResetLineup = useCallback(
+    (overrideBathy?: BathymetryConfig, overrideSwell?: SwellConfig) => {
+      const targetBathy = overrideBathy ?? bathy;
+      const targetSwell = overrideSwell ?? swell;
+      prevShapeRef.current = targetBathy.shape;
+      const spawn = getLineupSpawn(targetBathy);
+      const s = simStateRef.current;
+      s.phase = "waiting";
+      s.x = spawn.x;
+      s.z = spawn.z;
+      s.vx = 0;
+      s.vz = 0;
+      s.headingRad = 0;
+      s.railLean = 0;
+      s.bottomTurnDepth = 0;
+      s.bottomTurnPower = 0;
+      s.pitchRad = 0;
+      s.rollRad = 0;
+      s.stamina = 100;
+      s.isBursting = false;
+      s.standBlend = 0;
+      s.catchProgress = 0;
+      s.rideScore = 0;
+      s.offWaveSec = 0;
+      s.lipWindowSec = 0;
+      s.lipClimbDir = 0;
+      s.floaterSec = 0;
+      s.pumpPulse = 0;
+      s.snapPulse = 0;
+      s.pumpBoostMeter = 0;
+      s.maneuverTimer = 0;
+      s.sprayIntensity = 0;
+      s.activePaddleSec = 0;
+      s.inBarrel = false;
+      s.stallBlend = 0;
+      s.duckDiveTimer = 0;
+      s.duckDiveDepth = 0;
+      s.duckDiveCooldown = 0;
+      s.airHeightM = 0;
+      s.airVy = 0;
+      s.airSpinRad = 0;
+      s.airPitchTweak = 0;
+      s.airRollTweak = 0;
+      s.airBufferSec = 0;
+      s.revertSpinRad = 0;
+      s.airCooldown = 0;
+      s.straightLineSec = 0;
+      s.sharkThreat = 0;
+      s.boardStolen = false;
+      s.sharkStealElapsed = 0;
+      s.banner = "AT THE PEAK — PADDLE INTO POSITION!";
+      s.feedbackNote =
+        "Paddle freely anywhere (←/→ steer 360° · ↑ cruise · SPACE burst · D duck dive) · Meet the wave & pop up!";
+      // Launch a fresh single Hero Wave cleanly ~30m offshore so you can paddle to meet it!
+      simTimeRef.current = getWaveLaunchTime(targetBathy, targetSwell);
+      setHudState({ ...s });
+    },
+    [bathy, swell],
+  );
+
+  const handleSelectSpotPreset = useCallback(
+    (presetId: string) => {
+      const preset = getPresetById(presetId);
+      setActiveSpotId(preset.id);
+      setSwell({ ...preset.swell });
+      setBathy({ ...preset.bathy });
+      handleResetLineup(preset.bathy, preset.swell);
+    },
+    [handleResetLineup],
+  );
 
   const setPlayerName = useCallback((idx: number, name: string) => {
     setPlayerNames((prev) => {
@@ -246,6 +272,12 @@ export function App() {
   const handleStartComp = useCallback(() => {
     clearWipeoutSummaryTimer();
     const roster = buildFreshRoster();
+    const tour = generateCompTour();
+    const firstBreak = tour[0];
+    setCompTour(tour);
+    setActiveSpotId(firstBreak.id);
+    setSwell({ ...firstBreak.swell });
+    setBathy({ ...firstBreak.bathy });
     setGameMode("comp");
     setPlayers(roster);
     setCurrentPlayerIdx(0);
@@ -255,7 +287,7 @@ export function App() {
     hasPoppedUpThisTurnRef.current = false;
     turnEndedRef.current = false;
     setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
-    handleResetLineup();
+    handleResetLineup(firstBreak.bathy, firstBreak.swell);
     setCompScreen("ready");
   }, [buildFreshRoster, clearWipeoutSummaryTimer, handleResetLineup]);
 
@@ -288,17 +320,37 @@ export function App() {
     const nextRound = nextPlayerIdx === 0 ? currentRound + 1 : currentRound;
     const nextBoardShape = players[nextPlayerIdx]?.boardShape;
     if (nextBoardShape) applyBoardPreset(nextBoardShape);
+    const roundBreak = compTour[nextRound - 1];
+    if (roundBreak) {
+      setActiveSpotId(roundBreak.id);
+      setSwell({ ...roundBreak.swell });
+      setBathy({ ...roundBreak.bathy });
+    }
     setCurrentPlayerIdx(nextPlayerIdx);
     setCurrentRound(nextRound);
     hasPoppedUpThisTurnRef.current = false;
     turnEndedRef.current = false;
     setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
-    handleResetLineup();
+    handleResetLineup(roundBreak?.bathy, roundBreak?.swell);
     setCompScreen("ready");
-  }, [clearWipeoutSummaryTimer, players, currentPlayerIdx, currentRound, applyBoardPreset, handleResetLineup]);
+  }, [
+    clearWipeoutSummaryTimer,
+    players,
+    currentPlayerIdx,
+    currentRound,
+    compTour,
+    applyBoardPreset,
+    handleResetLineup,
+  ]);
 
   const handleRematch = useCallback(() => {
     clearWipeoutSummaryTimer();
+    const tour = generateCompTour();
+    const firstBreak = tour[0];
+    setCompTour(tour);
+    setActiveSpotId(firstBreak.id);
+    setSwell({ ...firstBreak.swell });
+    setBathy({ ...firstBreak.bathy });
     setPlayers((prev) => prev.map((p) => ({ ...p, waves: [] })));
     setCurrentPlayerIdx(0);
     setCurrentRound(1);
@@ -307,7 +359,7 @@ export function App() {
     hasPoppedUpThisTurnRef.current = false;
     turnEndedRef.current = false;
     setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
-    handleResetLineup();
+    handleResetLineup(firstBreak.bathy, firstBreak.swell);
     setCompScreen("ready");
   }, [clearWipeoutSummaryTimer, handleResetLineup]);
 
@@ -452,8 +504,7 @@ export function App() {
     clearWipeoutSummaryTimer,
   ]);
 
-  // Reposition cleanly when user switches bathymetry shape (e.g., A-Frame -> Right Point)
-  const prevShapeRef = useRef(bathy.shape);
+  // Reposition cleanly when user manually switches bathymetry shape in Free Surf (e.g., A-Frame -> Right Point)
   useEffect(() => {
     if (prevShapeRef.current !== bathy.shape) {
       prevShapeRef.current = bathy.shape;
@@ -620,7 +671,9 @@ export function App() {
           hudState={hudState}
           simTimeRef={simTimeRef}
           simStateRef={simStateRef}
-          onResetLineup={handleResetLineup}
+          onResetLineup={() => handleResetLineup()}
+          onSelectSpotPreset={handleSelectSpotPreset}
+          activeSpotId={activeSpotId}
           onOpenMenu={handleOpenMenu}
           defaultPanelsOpen={gameMode === "free"}
         />
@@ -631,6 +684,7 @@ export function App() {
           players={players}
           currentPlayerIdx={currentPlayerIdx}
           currentRound={currentRound}
+          roundBreak={compTour[currentRound - 1] ?? null}
           liveRideScore={hudState.phase === "riding" ? hudState.rideScore : 0}
           popUpTimeLeft={compPopUpTimeLeft}
           isRiding={hudState.phase === "riding"}
@@ -647,6 +701,9 @@ export function App() {
         players={players}
         currentPlayerIdx={currentPlayerIdx}
         currentRound={currentRound}
+        compTour={compTour}
+        activeSpotId={activeSpotId}
+        onSelectSpotPreset={handleSelectSpotPreset}
         lastWaveResult={lastWaveResult}
         swell={swell}
         setSwell={setSwell}

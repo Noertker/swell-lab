@@ -11,6 +11,13 @@ import type {
   WaveScoreBreakdown,
 } from "../sim/types";
 import { BOARD_PRESETS } from "../sim/surfPhysics";
+import { classifyWave } from "../sim/waveField";
+import {
+  type CompRoundBreak,
+  FEATURED_SPOT_IDS,
+  formatBathyShape,
+  getPresetById,
+} from "../sim/compTour";
 import {
   COUNTED_WAVES,
   WAVES_PER_PLAYER,
@@ -31,6 +38,9 @@ interface CompOverlaysProps {
   players: CompPlayer[];
   currentPlayerIdx: number;
   currentRound: number; // 1..5
+  compTour: CompRoundBreak[];
+  activeSpotId: string;
+  onSelectSpotPreset: (presetId: string) => void;
   lastWaveResult: { player: CompPlayer; wave: WaveScoreBreakdown } | null;
   swell: SwellConfig;
   setSwell: React.Dispatch<React.SetStateAction<SwellConfig>>;
@@ -60,11 +70,14 @@ export function CompOverlays({
   players,
   currentPlayerIdx,
   currentRound,
+  compTour,
+  activeSpotId,
+  onSelectSpotPreset,
   lastWaveResult,
   swell,
   setSwell,
-  bathy,
-  setBathy,
+  bathy: _bathy,
+  setBathy: _setBathy,
   board,
   onSelectBoardShape,
   catchDifficulty,
@@ -78,21 +91,7 @@ export function CompOverlays({
   onRematch,
   onOpenMenu,
 }: CompOverlaysProps) {
-  const applyPreset = (id: "point" | "barrel" | "aframe" | "crumbler") => {
-    if (id === "point") {
-      setSwell((s) => ({ ...s, height: 2.6, period: 15, angleDeg: 12, preset: "tropical", barrelMode: true }));
-      setBathy({ shape: "right-point", slope: 0.088, barDepth: 0.92, barFocus: 0.64 });
-    } else if (id === "barrel") {
-      setSwell((s) => ({ ...s, height: 2.6, period: 15, angleDeg: -12, preset: "golden", barrelMode: true }));
-      setBathy({ shape: "left-reef", slope: 0.088, barDepth: 0.92, barFocus: 0.64 });
-    } else if (id === "aframe") {
-      setSwell((s) => ({ ...s, height: 2.2, period: 13, angleDeg: 0, preset: "tropical", barrelMode: true }));
-      setBathy({ shape: "a-frame", slope: 0.078, barDepth: 1.05, barFocus: 0.62 });
-    } else {
-      setSwell((s) => ({ ...s, height: 1.5, period: 11, angleDeg: 10, preset: "tropical", barrelMode: false }));
-      setBathy({ shape: "right-point", slope: 0.036, barDepth: 1.75, barFocus: 0.45 });
-    }
-  };
+  const currentRoundBreak = compTour[currentRound - 1] ?? null;
 
   // ── 1. START / MULTIPLAYER COMP SETUP MENU ─────────────────────────────
   if (screen === "menu") {
@@ -103,7 +102,7 @@ export function CompOverlays({
             <div className="comp-badge">SWELL LAB · WEBGPU SURF SIM</div>
             <h1 className="comp-title">SWELL LAB</h1>
             <p className="comp-sub">
-              5-Wave Competition (<strong>best {COUNTED_WAVES} of {WAVES_PER_PLAYER}</strong> count) or seamless Free Surf.
+              5-Wave World Tour (<strong>best {COUNTED_WAVES} of {WAVES_PER_PLAYER}</strong> · <strong>new break every round!</strong>) or Free Surf.
             </p>
           </div>
 
@@ -188,36 +187,34 @@ export function CompOverlays({
             </div>
           </div>
 
-          <div className="comp-settings-row">
-            <div className="comp-setting-col">
-              <div className="comp-mini-label">SPOT</div>
-              <div className="comp-mini-pills">
-                <button
-                  type="button"
-                  className={`mini-pill ${bathy.shape === "right-point" && swell.height > 1.8 ? "active" : ""}`}
-                  onClick={() => applyPreset("point")}
-                >
-                  Right Barrel
-                </button>
-                <button
-                  type="button"
-                  className={`mini-pill ${bathy.shape === "left-reef" ? "active" : ""}`}
-                  onClick={() => applyPreset("barrel")}
-                >
-                  Left Barrel
-                </button>
-                <button
-                  type="button"
-                  className={`mini-pill ${bathy.shape === "a-frame" ? "active" : ""}`}
-                  onClick={() => applyPreset("aframe")}
-                >
-                  A-Frame
-                </button>
-              </div>
+          <div className="comp-section">
+            <div className="comp-label-row">
+              <span>FREE SURF BREAK PRESET</span>
+              <span>Comp mode rotates 5 breaks automatically</span>
             </div>
+            <div className="spot-preset-grid">
+              {FEATURED_SPOT_IDS.map((id) => {
+                const spot = getPresetById(id);
+                return (
+                  <button
+                    key={spot.id}
+                    type="button"
+                    className={`spot-preset-btn ${activeSpotId === spot.id ? "active" : ""}`}
+                    onClick={() => onSelectSpotPreset(spot.id)}
+                  >
+                    <strong>
+                      {spot.icon} {spot.name}
+                    </strong>
+                    <span>{spot.subtitle}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
+          <div className="comp-settings-row comp-settings-row-3">
             <div className="comp-setting-col">
-              <div className="comp-mini-label">WAVE MODE</div>
+              <div className="comp-mini-label">FREE SURF MODE</div>
               <div className="comp-mini-pills">
                 <button
                   type="button"
@@ -306,19 +303,79 @@ export function CompOverlays({
   if (gameMode === "comp" && screen === "ready") {
     const activePlayer = players[currentPlayerIdx];
     const standings = getSortedStandings(players);
+    const roundClass = currentRoundBreak
+      ? classifyWave(currentRoundBreak.swell, currentRoundBreak.bathy)
+      : null;
+    const swellFt = currentRoundBreak
+      ? (currentRoundBreak.swell.height * 3.28084).toFixed(1)
+      : "";
+    const angleDir = currentRoundBreak
+      ? currentRoundBreak.swell.angleDeg === 0
+        ? "0° Straight"
+        : currentRoundBreak.swell.angleDeg > 0
+          ? `+${currentRoundBreak.swell.angleDeg}° Right`
+          : `${currentRoundBreak.swell.angleDeg}° Left`
+      : "";
+
     return (
       <div className="comp-backdrop comp-backdrop-light">
         <div className="comp-modal comp-turn-modal">
           <div className="turn-round-tag">
-            ROUND {currentRound} OF {WAVES_PER_PLAYER} · WAVE {currentRound} / {WAVES_PER_PLAYER}
+            ROUND {currentRound} OF {WAVES_PER_PLAYER}
+            {currentRoundBreak ? ` · ${currentRoundBreak.name.toUpperCase()}` : ""}
+            {currentPlayerIdx === 0 && currentRound > 1 ? " · NEW BREAK!" : ""}
           </div>
           <div className="turn-player-hero">
             <span className="turn-dot" style={{ background: activePlayer.color }} />
             <h2>{activePlayer.name}</h2>
           </div>
-          <p className="comp-sub">
-            You have <strong>30 seconds</strong> to paddle in &amp; pop up on a wave. Once riding, your turn ends when you peel off, crash, or finish the wave!
-          </p>
+
+          {currentRoundBreak && roundClass && (
+            <div className="round-break-card">
+              <div className="round-break-head">
+                <div className="round-break-title">
+                  <span className="round-break-icon">{currentRoundBreak.icon}</span>
+                  <div>
+                    <strong>
+                      {currentRoundBreak.name}{" "}
+                      <span className="round-break-sub">({currentRoundBreak.subtitle})</span>
+                    </strong>
+                    <div className="round-break-loc">{currentRoundBreak.location}</div>
+                  </div>
+                </div>
+                <span className={`breaker-badge breaker-${roundClass.type}`}>
+                  {currentRoundBreak.swell.barrelMode === false ? "Soft Glassy" : roundClass.label}
+                </span>
+              </div>
+              <div className="round-break-specs">
+                <div className="rb-spec">
+                  <span>SWELL</span>
+                  <strong>
+                    {swellFt} ft · {currentRoundBreak.swell.period}s
+                  </strong>
+                  <small>{angleDir}</small>
+                </div>
+                <div className="rb-spec">
+                  <span>SEAFLOOR</span>
+                  <strong>{formatBathyShape(currentRoundBreak.bathy.shape)}</strong>
+                  <small>
+                    {currentRoundBreak.bathy.barDepth.toFixed(2)}m bar ·{" "}
+                    {currentRoundBreak.bathy.slope.toFixed(3)} slope
+                  </small>
+                </div>
+                <div className="rb-spec">
+                  <span>WAVE PHYSICS</span>
+                  <strong>{roundClass.waveSpeedPeakMs.toFixed(1)} m/s</strong>
+                  <small>
+                    Iribarren ξ={roundClass.iribarren.toFixed(2)}
+                  </small>
+                </div>
+              </div>
+              <div className="round-break-science">
+                <strong>💡 Wave Sim:</strong> {currentRoundBreak.waveScience}
+              </div>
+            </div>
+          )}
 
           {players.length > 1 && (
             <div className="mini-leaderboard">
@@ -341,20 +398,26 @@ export function CompOverlays({
 
           <div className="ready-quiver-section">
             <div className="comp-label-row">
-              <span>SELECT BOARD FOR THIS WAVE</span>
-              <strong>{BOARD_PRESETS[board.shape].name}</strong>
+              <span>SELECT BOARD FOR THIS BREAK</span>
+              <strong>
+                {currentRoundBreak
+                  ? `Best fit: ${currentRoundBreak.recommendedLabel}`
+                  : BOARD_PRESETS[board.shape].name}
+              </strong>
             </div>
             <div className="ready-quiver-grid">
               {(["shortboard", "fish", "midlength", "longboard", "gun"] as BoardShapeId[]).map((id) => {
                 const spec = BOARD_PRESETS[id];
                 const isSelected = board.shape === id;
+                const isMatch = currentRoundBreak?.recommendedBoards.includes(id) ?? false;
                 return (
                   <button
                     key={id}
                     type="button"
-                    className={`ready-board-btn ${isSelected ? "active" : ""}`}
+                    className={`ready-board-btn ${isSelected ? "active" : ""} ${isMatch ? "recommended" : ""}`}
                     onClick={() => onSelectBoardShape(id)}
                   >
+                    {isMatch && <span className="board-match-pill">★ FIT</span>}
                     <span className="ready-board-swatch" style={{ background: spec.defaultColor }} />
                     <span className="ready-board-name">
                       {id === "shortboard"
@@ -374,12 +437,14 @@ export function CompOverlays({
                 );
               })}
             </div>
-            <div className="ready-board-tagline">{BOARD_PRESETS[board.shape].tagline}</div>
+            <div className="ready-board-tagline">
+              {BOARD_PRESETS[board.shape].tagline} · <strong>30s</strong> to paddle in &amp; pop up!
+            </div>
           </div>
 
           <div className="comp-actions-row">
             <button type="button" className="btn-primary-cta" onClick={onDropInReady}>
-              🏄 PADDLE OUT — WAVE {currentRound} [ENTER]
+              🏄 PADDLE OUT — {currentRoundBreak ? currentRoundBreak.name.toUpperCase() : `WAVE ${currentRound}`} [ENTER]
             </button>
             <button type="button" className="btn-secondary-cta" onClick={onOpenMenu}>
               Menu
@@ -393,6 +458,7 @@ export function CompOverlays({
   // ── 3. WAVE SCORE JUDGE BREAKDOWN CARD ─────────────────────────────────
   if (gameMode === "comp" && screen === "wave_summary" && lastWaveResult) {
     const { player, wave } = lastWaveResult;
+    const waveBreak = compTour[wave.waveNumber - 1] ?? currentRoundBreak;
     const isLastWaveOfHeat = players.every((p) => p.waves.length >= WAVES_PER_PLAYER);
     const judgeTier =
       wave.judgeScore >= 9.0
@@ -408,7 +474,8 @@ export function CompOverlays({
         <div className="comp-modal comp-score-modal">
           <div className="turn-round-tag">
             <span className="lb-dot" style={{ background: player.color, display: "inline-block", marginRight: 6 }} />
-            {player.name.toUpperCase()} · WAVE {wave.waveNumber} / {WAVES_PER_PLAYER} SCORED
+            {player.name.toUpperCase()} · WAVE {wave.waveNumber} / {WAVES_PER_PLAYER}
+            {waveBreak ? ` · ${waveBreak.icon} ${waveBreak.name.toUpperCase()}` : ""}
           </div>
 
           <div className="judge-hero-row">
@@ -531,6 +598,7 @@ export function CompOverlays({
                     <div className="podium-wave-chips">
                       {p.waves.map((w, wi) => {
                         const isDropped = !counted.has(wi);
+                        const stop = compTour[wi];
                         return (
                           <span
                             key={wi}
@@ -541,9 +609,9 @@ export function CompOverlays({
                                   ? "wave-chip-hot"
                                   : ""
                             }`}
-                            title={`${isDropped ? "[DROPPED] " : ""}${w.highlight} (${w.totalPoints} pts)`}
+                            title={`${stop ? `${stop.name} (${stop.subtitle}) · ` : ""}${isDropped ? "[DROPPED] " : ""}${w.highlight} (${w.totalPoints} pts)`}
                           >
-                            W{wi + 1}: <b>{w.judgeScore.toFixed(1)}</b>
+                            {stop ? stop.name : `W${wi + 1}`}: <b>{w.judgeScore.toFixed(1)}</b>
                           </span>
                         );
                       })}
@@ -584,6 +652,7 @@ export function LiveHeatHud({
   players,
   currentPlayerIdx,
   currentRound,
+  roundBreak,
   liveRideScore,
   popUpTimeLeft,
   isRiding,
@@ -591,6 +660,7 @@ export function LiveHeatHud({
   players: CompPlayer[];
   currentPlayerIdx: number;
   currentRound: number;
+  roundBreak: CompRoundBreak | null;
   liveRideScore: number;
   popUpTimeLeft: number;
   isRiding: boolean;
@@ -608,8 +678,11 @@ export function LiveHeatHud({
         <div className="live-heat-who">
           <strong>{active.name}</strong>
           <span>
-            WAVE {currentRound} / {WAVES_PER_PLAYER}
-            {liveRideScore > 0 ? ` · LIVE +${Math.round(liveRideScore)}` : ""}
+            R{currentRound}/{WAVES_PER_PLAYER}
+            {roundBreak
+              ? ` · ${roundBreak.icon} ${roundBreak.name.toUpperCase()} (${(roundBreak.swell.height * 3.28084).toFixed(0)}ft ${roundBreak.swell.period}s)`
+              : ""}
+            {liveRideScore > 0 ? ` · +${Math.round(liveRideScore)}` : ""}
           </span>
         </div>
         <span

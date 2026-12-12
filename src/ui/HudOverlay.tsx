@@ -14,6 +14,7 @@ import type {
 } from "../sim/types";
 import { classifyWave } from "../sim/waveField";
 import { BOARD_PRESETS, calculatePaddleMetrics } from "../sim/surfPhysics";
+import { SURF_BREAK_PRESETS } from "../sim/compTour";
 import { LineupRadar } from "./LineupRadar";
 
 interface HudOverlayProps {
@@ -37,6 +38,8 @@ interface HudOverlayProps {
   simTimeRef: React.MutableRefObject<number>;
   simStateRef: React.MutableRefObject<SurferSimState>;
   onResetLineup: () => void;
+  onSelectSpotPreset: (presetId: string) => void;
+  activeSpotId: string;
   onOpenMenu: () => void;
   defaultPanelsOpen?: boolean;
 }
@@ -88,6 +91,8 @@ export function HudOverlay({
   simTimeRef,
   simStateRef,
   onResetLineup,
+  onSelectSpotPreset,
+  activeSpotId,
   onOpenMenu,
   defaultPanelsOpen = true,
 }: HudOverlayProps) {
@@ -110,25 +115,6 @@ export function HudOverlay({
       rocker: p.defaultRocker,
       color: p.defaultColor,
     });
-  };
-
-  const applySpotPreset = (preset: "point" | "crumbler" | "aframe" | "barrel") => {
-    if (preset === "point") {
-      // Makeable Right Point Barrel (~4.1 m/s peel speed, wide-open glassy exit shoulder!)
-      setSwell((s) => ({ ...s, height: 2.6, period: 15, angleDeg: 12, preset: "tropical", barrelMode: true }));
-      setBathy({ shape: "right-point", slope: 0.088, barDepth: 0.92, barFocus: 0.64 });
-    } else if (preset === "crumbler") {
-      // Clean mellow glassy longboard cruiser
-      setSwell((s) => ({ ...s, height: 1.5, period: 11, angleDeg: 10, preset: "tropical", barrelMode: false }));
-      setBathy({ shape: "right-point", slope: 0.036, barDepth: 1.75, barFocus: 0.45 });
-    } else if (preset === "aframe") {
-      setSwell((s) => ({ ...s, height: 2.2, period: 13, angleDeg: 0, preset: "tropical", barrelMode: true }));
-      setBathy({ shape: "a-frame", slope: 0.078, barDepth: 1.05, barFocus: 0.62 });
-    } else {
-      // Mirror Makeable Left Point Barrel (~4.1 m/s peel speed, golden backlit tube!)
-      setSwell((s) => ({ ...s, height: 2.6, period: 15, angleDeg: -12, preset: "golden", barrelMode: true }));
-      setBathy({ shape: "left-reef", slope: 0.088, barDepth: 0.92, barFocus: 0.64 });
-    }
   };
 
   const displayAngleDeg = Math.round((hudState.headingRad * 180) / Math.PI);
@@ -325,20 +311,20 @@ export function HudOverlay({
                 </button>
               </div>
 
-              <div className="section-label">Wave Presets</div>
+              <div className="section-label">Surf Break Presets</div>
               <div className="chip-grid-2">
-                <button type="button" className="chip-btn" onClick={() => applySpotPreset("point")}>
-                  Right Pt Barrel
-                </button>
-                <button type="button" className="chip-btn" onClick={() => applySpotPreset("barrel")}>
-                  Left Pt Barrel
-                </button>
-                <button type="button" className="chip-btn" onClick={() => applySpotPreset("aframe")}>
-                  A-Frame Peeler
-                </button>
-                <button type="button" className="chip-btn" onClick={() => applySpotPreset("crumbler")}>
-                  Log Point
-                </button>
+                {SURF_BREAK_PRESETS.slice(0, 8).map((spot) => (
+                  <button
+                    key={spot.id}
+                    type="button"
+                    className={`chip-btn chip-spot-btn ${activeSpotId === spot.id ? "active" : ""}`}
+                    onClick={() => onSelectSpotPreset(spot.id)}
+                    title={`${spot.location} — ${spot.waveScience}`}
+                  >
+                    <span>{spot.icon} {spot.name}</span>
+                    <small>{spot.subtitle}</small>
+                  </button>
+                ))}
               </div>
 
               <div className="control-row">
