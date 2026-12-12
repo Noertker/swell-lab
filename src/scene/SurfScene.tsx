@@ -12,7 +12,7 @@ import type {
   SurferStats,
   SwellConfig,
 } from "../sim/types";
-import { classifyWave, getHeroWaveKinematics, sampleWaveField } from "../sim/waveField";
+import { classifyWave, sampleWaveField } from "../sim/waveField";
 import { getLineupSpawn, getWaveLaunchTime, stepSurferPhysics } from "../sim/surfPhysics";
 import { OCEAN_PRESETS, SurfOcean } from "./SurfOcean";
 import { SeabedAndBeach } from "./SeabedAndBeach";
@@ -135,25 +135,17 @@ function SimulationRig({
         catchDifficulty,
       );
 
-      // Wave-Pool Wave Cycling (NEVER teleports you while paddling freely around the ocean!):
-      // 1) When returning to "waiting" after finishing a ride or recovering from wipeout/missed,
-      //    queue a fresh Hero Wave ~36m offshore behind your current spot!
-      // 2) If you're paddling freely and the active wave finishes rolling far past you (or to the beach),
-      //    smoothly send in the next Hero Wave from offshore while leaving YOU right where you paddled!
+      // Continuous Swell-Period Wave Train (NEVER teleports you or jumps time while paddling freely!):
+      // Waves march in continuously at the exact interval of `swell.period` seconds so you can paddle
+      // around exploring different takeoff spots and catch wave after wave.
+      // Only when returning to the lineup after finishing a ride/wipeout do we cue the next wave ~28m offshore.
       const returnedToLineup =
         prevPhaseRef.current !== "waiting" &&
         prevPhaseRef.current !== "paddling" &&
         s.phase === "waiting";
-      const waveFinishedPass =
-        (s.phase === "waiting" || s.phase === "paddling") &&
-        (s.heroWaveZ < -98 || s.heroWaveZ < s.z - 52);
 
-      if (returnedToLineup || waveFinishedPass) {
-        const kin = getHeroWaveKinematics(swell);
-        const launchOffset = getWaveLaunchTime(bathy, swell, s.z, waveFinishedPass ? 42 : 34, s.x);
-        // Advance to next clean wave cycle so waveIndex increments cleanly
-        const nextCycleBase = (Math.floor(simTimeRef.current / kin.cycleSec) + 1) * kin.cycleSec;
-        simTimeRef.current = nextCycleBase + launchOffset;
+      if (returnedToLineup) {
+        simTimeRef.current = getWaveLaunchTime(bathy, swell, s.z, 28, s.x);
       }
       prevPhaseRef.current = s.phase;
     }

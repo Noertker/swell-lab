@@ -235,15 +235,15 @@ export function getLineupSpawn(bathy: BathymetryConfig): { x: number; z: number 
 }
 
 /**
- * Returns the simulation time (seconds) that spawns a fresh Hero Wave cleanly
- * ~36m offshore behind the lineup spawn (or behind a custom `anchorZ`), giving you
- * real time to paddle into position and time the takeoff!
+ * Returns a simulation time (seconds) that positions an approaching wave crest
+ * cleanly `offsetM` offshore behind the lineup spawn (or custom anchor), with
+ * consecutive swell lines marching in automatically every `swell.period` seconds!
  */
 export function getWaveLaunchTime(
   bathy: BathymetryConfig,
   swell: SwellConfig,
   anchorZ?: number,
-  offsetM = 34,
+  offsetM = 30,
   anchorX?: number,
 ): number {
   const spawn = getLineupSpawn(bathy);
@@ -251,14 +251,12 @@ export function getWaveLaunchTime(
   const baseX = anchorX !== undefined ? anchorX : spawn.x;
   const kin = getHeroWaveKinematics(swell);
   const angleRad = (swell.angleDeg * Math.PI) / 180;
-  // Compensate for swell approach angle across X so the wave arrives ~offsetM offshore of the surfer
-  // Since s = x*sin(a) - z*cos(a) + heroWaveZ*cos(a), heroWaveZ = z + (offsetM - x*sin(a)) / cos(a)
-  const targetWaveZ = clamp(
-    baseZ + (offsetM - baseX * Math.sin(angleRad)) / Math.max(0.5, Math.cos(angleRad)),
-    -40,
-    kin.startZ - 2,
-  );
-  return Math.max(0.1, (kin.startZ - targetWaveZ) / kin.speedMs);
+  const pointTravel = baseX * Math.sin(angleRad) - baseZ * Math.cos(angleRad);
+  const effOffset = Math.min(offsetM, kin.waveSpacingM * 0.72);
+  const rawPhase = pointTravel - effOffset;
+  const k = Math.ceil((120 * kin.speedMs - rawPhase) / kin.waveSpacingM);
+  const targetPhase = rawPhase + k * kin.waveSpacingM;
+  return targetPhase / kin.speedMs;
 }
 
 export function createInitialSurferState(bathy: BathymetryConfig): SurferSimState {
@@ -462,8 +460,8 @@ export function stepSurferPhysics(
   const newPopupTrigger = input.popupTriggerCount > state.lastPopupTriggerCount;
   state.lastPopupTriggerCount = input.popupTriggerCount;
 
-  // Sample exact Hero Wave surface under surfer
-  const hero = getHeroWaveState(time, swell);
+  // Sample exact periodic swell-train wave surface under surfer
+  const hero = getHeroWaveState(time, swell, state.x, state.z);
   state.heroWaveZ = hero.heroWaveZ;
   state.heroWaveIndex = hero.waveIndex;
   const wave = sampleWaveField(state.x, state.z, time, swell, bathy, wc);

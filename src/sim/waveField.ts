@@ -154,41 +154,52 @@ export function classifyWave(
 }
 
 /**
- * Single-Hero-Wave (Wave-Pool Style) travel parameters!
- * Instead of cluttered overlapping periodic waves, ONE ultra-detailed wave
- * rolls cleanly from offshore (startZ) across the reef to the beach (endZ),
- * then smoothly resets for the next wave.
+ * Continuous Periodic Swell-Train Wave Kinematics!
+ * Waves march continuously from deep water across the reef to the beach at the exact
+ * interval of `swell.period` seconds (`waveSpacingM = speedMs * swell.period`), so you can
+ * paddle around freely anywhere in the ocean and catch incoming sets one after another!
  */
 export function getHeroWaveKinematics(swell: SwellConfig) {
   // Base propagation speed (m/s): slightly gentler in Barrel mode so real rail-carving physics can make exits!
   const barrelSlow = swell.barrelMode === false ? 1.0 : 0.86;
   const speedMs = clamp((3.6 + (swell.period - 6) * 0.145) * barrelSlow, 3.1, 5.8);
-  // Half-width of the solitary wave packet (front face tight & steep, back slope wider)
-  const frontWidthM = clamp(4.6 + swell.period * 0.24, 6.0, 9.5);
-  const backWidthM = clamp(9.5 + swell.period * 0.52, 12.5, 20.0);
-  // Start well offshore at z = +124m -> march all the way to beach z = -114m (~238m total run!)
-  // Gives plenty of open ocean to paddle out, position, and meet incoming swells anywhere!
+  // Exact along-travel crest spacing so waves pass any point every `swell.period` seconds!
+  const waveSpacingM = Math.max(speedMs * swell.period, 22);
+  // Half-width of each solitary wave packet (cleanly bounded by waveSpacingM on short windswells)
+  const frontWidthM = Math.min(clamp(4.6 + swell.period * 0.24, 6.0, 9.5), waveSpacingM * 0.22);
+  const backWidthM = Math.min(clamp(9.5 + swell.period * 0.52, 12.5, 20.0), waveSpacingM * 0.32);
   const startZ = 124;
   const endZ = -114;
-  const cycleDist = startZ - endZ;
-  const cycleSec = cycleDist / speedMs;
-  return { speedMs, frontWidthM, backWidthM, startZ, endZ, cycleDist, cycleSec };
+  const cycleDist = waveSpacingM;
+  const cycleSec = waveSpacingM / speedMs;
+  return { speedMs, waveSpacingM, frontWidthM, backWidthM, startZ, endZ, cycleDist, cycleSec };
 }
 
 /**
- * Returns the world Z coordinate of the single active Hero Wave's reference crest line
- * at `time`, along with its sequential wave index.
+ * Returns the world Z coordinate (at x = 0) and integer waveIndex of the active wave crest
+ * in the periodic swell train nearest to `(refX, refZ)` at `time`.
  */
 export function getHeroWaveState(
   time: number,
   swell: SwellConfig,
-): { heroWaveZ: number; waveIndex: number; speedMs: number } {
-  const { speedMs, startZ, cycleDist, cycleSec } = getHeroWaveKinematics(swell);
-  const rawCycles = time / cycleSec;
-  const waveIndex = Math.floor(rawCycles);
-  const frac = rawCycles - waveIndex;
-  const heroWaveZ = startZ - frac * cycleDist;
-  return { heroWaveZ, waveIndex, speedMs };
+  refX = 0,
+  refZ = 0,
+): { heroWaveZ: number; waveIndex: number; speedMs: number; waveSpacingZ: number } {
+  const kin = getHeroWaveKinematics(swell);
+  const angleRad = (swell.angleDeg * Math.PI) / 180;
+  const dirX = Math.sin(angleRad);
+  const dirZ = -Math.cos(angleRad);
+  const cosSafe = Math.max(0.5, Math.cos(angleRad));
+
+  const travelPhase = time * kin.speedMs;
+  const refTravel = refX * dirX + refZ * dirZ;
+  const rawS = refTravel - travelPhase;
+  const nearestIdx = Math.round(rawS / kin.waveSpacingM);
+  const waveCenterTravel = travelPhase + nearestIdx * kin.waveSpacingM;
+  const heroWaveZ = -waveCenterTravel / cosSafe;
+  const waveIndex = -nearestIdx;
+  const waveSpacingZ = kin.waveSpacingM / cosSafe;
+  return { heroWaveZ, waveIndex, speedMs: kin.speedMs, waveSpacingZ };
 }
 
 /**
@@ -207,23 +218,26 @@ export function sampleWaveField(
   const wc = waveClass ?? classifyWave(swell, bathy);
   const depth = getBathymetryDepth(x, z, bathy);
   const kin = getHeroWaveKinematics(swell);
-  const hero = getHeroWaveState(time, swell);
 
   const angleRad = (swell.angleDeg * Math.PI) / 180;
   const dirX = Math.sin(angleRad);
   const dirZ = -Math.cos(angleRad); // wave travels toward -Z
+  const cosSafe = Math.max(0.5, Math.cos(angleRad));
 
   // Clean, continuous crest line (near-zero local refraction kink so barrel & shoulder flow as ONE smooth wall!)
   const depthRatio = clamp(depth / 8.0, 0.14, 1.0);
   const cFactor = Math.sqrt(depthRatio);
   const refractLagM = (1.0 - cFactor) * 0.35;
 
-  // Reference crest anchor along swell travel axis
-  const waveAnchorTravel = -hero.heroWaveZ * Math.cos(angleRad);
+  // Continuous periodic wave train: wrap signed distance `s` cleanly to the nearest crest in [-spacing/2, +spacing/2]
+  const travelPhase = time * kin.speedMs;
   const pointTravel = x * dirX + z * dirZ;
-
-  // Signed distance `s` (meters) from the local wave crest
-  const s = pointTravel - (waveAnchorTravel - refractLagM);
+  const rawS = pointTravel - (travelPhase - refractLagM);
+  const nearestIdx = Math.round(rawS / kin.waveSpacingM);
+  const s = rawS - nearestIdx * kin.waveSpacingM;
+  const waveIndex = -nearestIdx;
+  const activeWaveZ = -(travelPhase + nearestIdx * kin.waveSpacingM) / cosSafe;
+  const halfSpace = kin.waveSpacingM * 0.5;
 
   // Smooth, gradual shoaling height (no sharp cliff step between reef pocket and open shoulder!)
   const periodFactor = 1.0 + clamp((swell.period - 8) * 0.028, -0.06, 0.34);
@@ -234,9 +248,11 @@ export function sampleWaveField(
   const breakRatio = H / Math.max(0.5, depth);
   const breaking = smoothstep(0.65, 1.45, breakRatio);
 
-  // Smooth fade only right at the dry sandy shoreline; wave stays proud & unbroken across the reef!
+  // Smooth fade at the dry sandy shoreline AND gradual deep-ocean build-up so distant offshore
+  // set waves start as gentle low rolling swells and build smoothly as they approach the reef!
   const innerDecay = smoothstep(-110, -82, z);
-  H = H * (0.18 + 0.82 * innerDecay);
+  const deepBuild = 0.22 + 0.78 * (1 - smoothstep(42, 220, z));
+  H = H * (0.18 + 0.82 * innerDecay) * deepBuild;
 
   // Steepness & Hollow Barrel curl progression (matches SurfOcean.tsx 1-to-1!)
   const hollowness = clamp((wc.iribarren - 0.35) / 0.85, 0.0, 1.0);
@@ -257,23 +273,26 @@ export function sampleWaveField(
   const troughAmp = 0.18 * (0.5 + 0.5 * steepGain);
 
   // Flush monotone forward lean (ZERO backward scoop kink so barrel inner wall flows seamlessly into shoulder!)
+  // C² cellWindow fades smoothly to 0 at ±waveSpacingM/2 so consecutive swell lines meet with ZERO seam!
   const evalSurfableShift = (sv: number) => {
+    const cw = smoothstep(halfSpace, halfSpace * 0.68, Math.abs(sv));
     const sb = smoothstep(-5.2, 5.2, sv);
     const ws = backScale + (frontScale - backScale) * sb;
     const ub = sv / ws;
     const cb = Math.exp(-ub * ub * 1.38);
     const arch = Math.exp(-Math.pow((sv - 0.15) / (frontScale * 0.45), 2));
-    return frontScale * (0.08 * cb + 0.1 * steepGain * arch);
+    return frontScale * (0.08 * cb + 0.1 * steepGain * arch) * cw;
   };
 
   const evalSurfableHeight = (sv: number) => {
+    const cw = smoothstep(halfSpace, halfSpace * 0.68, Math.abs(sv));
     const sb = smoothstep(-5.2, 5.2, sv);
     const ws = backScale + (frontScale - backScale) * sb;
     const ub = sv / ws;
     const cb = Math.exp(-ub * ub * 1.38);
     const tm = smoothstep(0, frontScale * 0.72, sv);
     const tu = (sv - frontScale * 1.16) / (frontScale * 0.82);
-    return H * (cb - troughAmp * tm * Math.exp(-tu * tu));
+    return H * (cb - troughAmp * tm * Math.exp(-tu * tu)) * cw;
   };
 
   // Exact Eulerian-to-Lagrangian inversion along the surfable concave inner wall
@@ -324,7 +343,7 @@ export function sampleWaveField(
   const faceSlopeDeg = clamp((Math.atan(rawSlope * 0.72) * 180) / Math.PI, 0, 48);
 
   // Local phase speed (slows gracefully over shallow reef!)
-  const phaseSpeed = clamp(hero.speedMs * (0.8 + 0.25 * cFactor), 3.1, 6.4);
+  const phaseSpeed = clamp(kin.speedMs * (0.8 + 0.25 * cFactor), 3.1, 6.4);
 
   // Orbital water velocity: strong forward push on the face/crest, subtle draw up the trough
   const orbitalMag = (H / Math.max(1.0, depth)) * phaseSpeed * 0.38;
@@ -360,25 +379,25 @@ export function sampleWaveField(
   let barrelLipHeightM: number | null = null;
   let barrelLipHitZone = false;
   if (barrelActive > 0) {
-    const cosSafe = Math.max(0.5, Math.cos(angleRad));
     // Trace back along swell direction `(dirX, dirZ)` to the exact crown X that threw the curtain overhead
     const approxAhead = Math.max(0, s - 0.8);
     const xCrown = x - dirX * approxAhead;
-    const wz0 = hero.heroWaveZ + (xCrown * dirX) / cosSafe;
+    const wz0 = activeWaveZ + (xCrown * dirX) / cosSafe;
     const d0 = getBathymetryDepth(xCrown, wz0, bathy);
     const lag1 = (1 - Math.sqrt(clamp(d0 / 8, 0.14, 1))) * 0.35;
-    const wz1 = hero.heroWaveZ + (xCrown * dirX + lag1 + 0.35) / cosSafe;
+    const wz1 = activeWaveZ + (xCrown * dirX + lag1 + 0.35) / cosSafe;
     const d1 = getBathymetryDepth(xCrown, wz1, bathy);
     const lag2 = (1 - Math.sqrt(clamp(d1 / 8, 0.14, 1))) * 0.35;
-    const wzCrown = hero.heroWaveZ + (xCrown * dirX + lag2 + 0.35) / cosSafe;
+    const wzCrown = activeWaveZ + (xCrown * dirX + lag2 + 0.35) / cosSafe;
 
     const dCrown = getBathymetryDepth(xCrown, wzCrown, bathy);
     const shoalCrown = clamp(Math.pow(6.8 / Math.max(0.75, dCrown), 0.16), 0.94, 1.36);
     const rawHCrown = swell.height * 1.14 * shoalCrown * periodFactor;
     const breakCrown = smoothstep(0.65, 1.45, rawHCrown / Math.max(0.5, dCrown));
     const innerCrown = smoothstep(-110, -82, wzCrown);
+    const deepBuildCrown = 0.22 + 0.78 * (1 - smoothstep(42, 220, wzCrown));
     const coastCrown = 1 - smoothstep(185, 320, Math.abs(xCrown));
-    const HCrown = rawHCrown * (0.18 + 0.82 * innerCrown) * coastCrown;
+    const HCrown = rawHCrown * (0.18 + 0.82 * innerCrown) * deepBuildCrown * coastCrown;
     const steepCrown = smoothstep(0.1, 0.9, breakCrown) * (0.35 + 0.65 * hollowness);
     const curlCrown =
       smoothstep(0.24, 0.86, breakCrown) *
@@ -430,12 +449,12 @@ export function sampleWaveField(
     signedDistFromCrest: s0,
     barrelLipHeightM,
     barrelLipHitZone,
-    waveIndex: hero.waveIndex,
+    waveIndex,
   };
 }
 
 /**
- * Distance & ETA from (x, z) to the approaching single Hero Wave crest.
+ * Distance & ETA from (x, z) to the next approaching wave crest in the periodic swell train.
  */
 export function getNextApproachingWaveInfo(
   x: number,
@@ -446,7 +465,6 @@ export function getNextApproachingWaveInfo(
 ): { distM: number; etaSec: number; isSetWave: boolean } {
   const depth = getBathymetryDepth(x, z, bathy);
   const kin = getHeroWaveKinematics(swell);
-  const hero = getHeroWaveState(time, swell);
 
   const angleRad = (swell.angleDeg * Math.PI) / 180;
   const dirX = Math.sin(angleRad);
@@ -455,16 +473,15 @@ export function getNextApproachingWaveInfo(
   const cFactor = Math.sqrt(depthRatio);
   const refractLagM = (1.0 - cFactor) * 0.35;
 
-  const waveAnchorTravel = -hero.heroWaveZ * Math.cos(angleRad);
+  const travelPhase = time * kin.speedMs;
   const pointTravel = x * dirX + z * dirZ;
-  // s > 0 means the wave crest is still offshore BEHIND the surfer (approaching!)
-  let s = pointTravel - (waveAnchorTravel - refractLagM);
-  if (s < -4) {
-    // This wave already passed; distance to next cycle's wave!
-    s += kin.cycleDist;
-  }
-  const distM = Math.max(0, s);
-  const etaSec = distM / Math.max(1, hero.speedMs);
+  const rawS = pointTravel - (travelPhase - refractLagM);
+  // Wrap cleanly into [-2.5, waveSpacingM - 2.5) so once a crest passes >2.5m ahead of you,
+  // ETA immediately counts down the exact next swell-period wave approaching from offshore!
+  const wrappedS =
+    ((((rawS + 2.5) % kin.waveSpacingM) + kin.waveSpacingM) % kin.waveSpacingM) - 2.5;
+  const distM = Math.max(0, wrappedS);
+  const etaSec = distM / Math.max(1, kin.speedMs);
   return { distM, etaSec, isSetWave: true };
 }
 

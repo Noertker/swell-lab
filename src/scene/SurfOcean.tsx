@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import {
+  BufferGeometry,
   Color,
   DoubleSide,
+  Float32BufferAttribute,
   InstancedMesh,
   Matrix4,
   MeshBasicNodeMaterial,
@@ -19,6 +21,7 @@ import {
   dot,
   exp,
   float,
+  floor,
   max,
   min,
   mix,
@@ -174,6 +177,9 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
     () => ({
       time: uniform(0),
       heroWaveZ: uniform(58),
+      waveTravelPhase: uniform(0),
+      waveSpacingM: uniform(63.3),
+      waveSpacingZ: uniform(64.7),
       sunDir: uniform(new Vector3(0.46, 0.44, 0.77)),
       deepColor: uniform(new Color("#001f2e")),
       shallowColor: uniform(new Color("#0b6e75")),
@@ -331,16 +337,22 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       return clamp(blended, float(0.12), float(22));
     };
 
-    // Smooth C² Single Hero Wave (zero discontinuity at crest OR into flats!)
+    // Smooth C² Periodic Swell-Train Wave Field (zero seam between consecutive period waves!)
+    // Waves march continuously at exact `swell.period` intervals, starting small far offshore
+    // and gradually building as they approach the reef and pitch into hollow barrels!
     const evaluateHeroWave = (xNode: any, zNode: any) => {
       const depth = computeDepth(xNode, zNode);
       const depthRatio = clamp(depth.div(8.0), float(0.14), float(1.0));
       const cFactor = sqrt(depthRatio);
       const refractLagM = float(1.0).sub(cFactor).mul(0.35);
 
-      const waveAnchorTravel = u.heroWaveZ.negate().mul(u.cosAngle);
       const pointTravel = xNode.mul(u.dirX).add(zNode.mul(u.dirZ));
-      const s = pointTravel.sub(waveAnchorTravel.sub(refractLagM));
+      const rawS = pointTravel.sub(u.waveTravelPhase.sub(refractLagM));
+      const nearestIdx = floor(rawS.div(u.waveSpacingM).add(0.5));
+      const s = rawS.sub(nearestIdx.mul(u.waveSpacingM));
+      const halfSpace = u.waveSpacingM.mul(0.5);
+      // C² cell window fades height & displacement cleanly to 0 at ±waveSpacingM/2 (zero wrap seam!)
+      const cellWindow = float(1.0).sub(smoothstep(halfSpace.mul(0.68), halfSpace, abs(s)));
 
       const periodFactor = float(1.0).add(clamp(u.swellPeriod.sub(8).mul(0.028), float(-0.06), float(0.34)));
       const shoalAmp = clamp(pow(float(6.8).div(max(float(0.75), depth)), float(0.16)), float(0.94), float(1.36));
@@ -349,14 +361,13 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const breakRatio = rawH.div(max(float(0.5), depth));
       const breaking = smoothstep(float(0.65), float(1.45), breakRatio);
 
-      // Wave STAYS UP tall & clean all across the reef — fades only at dry shoreline!
+      // Smooth shoreline fade + gradual deep-ocean build-up (distant set waves start small & build!)
       const innerDecay = smoothstep(float(-110), float(-82), zNode);
+      const deepBuild = float(0.22).add(float(0.78).mul(float(1.0).sub(smoothstep(float(42), float(220), zNode))));
       const coastFade = float(1).sub(smoothstep(float(185), float(320), abs(xNode)));
-      const H = rawH.mul(float(0.18).add(innerDecay.mul(0.82))).mul(coastFade);
+      const H = rawH.mul(float(0.18).add(innerDecay.mul(0.82))).mul(deepBuild).mul(coastFade);
 
       // Hollow Barrel progression driven by bathymetry shoaling + Iribarren hollowness:
-      //  - Mellow longboard swells (low hollowness) stay clean glassy unbroken shoulders
-      //  - Steep reef/sandbar peaks smoothly pitch into a true hollow C-shaped liquid barrel!
       const steepGain = smoothstep(float(0.1), float(0.9), breaking).mul(
         float(0.35).add(u.hollowness.mul(0.65)),
       );
@@ -383,25 +394,26 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       // ── Continuous Flush Wave Wall (ZERO kink or pulled-back step between barrel & shoulder!) ──
       const archU = s.sub(0.15).div(frontScale.mul(0.45));
       const lipBand = exp(archU.mul(archU).negate());
-      const lipForward = frontScale.mul(
-        crestBell.mul(0.08).add(steepGain.mul(lipBand).mul(0.1)),
-      );
+      const lipForward = frontScale
+        .mul(crestBell.mul(0.08).add(steepGain.mul(lipBand).mul(0.1)))
+        .mul(cellWindow);
 
-      const height = H.mul(crestBell.sub(troughDip));
+      const height = H.mul(crestBell.sub(troughDip)).mul(cellWindow);
 
       const dispX = u.dirX.mul(lipForward);
       const dispZ = u.dirZ.mul(lipForward);
 
       // Subtle backlit wall translucency on upper thin face
       const curtainU = s.sub(0.6).div(2.0);
-      const lipCurtain = exp(curtainU.mul(curtainU).negate()).mul(curl);
+      const lipCurtain = exp(curtainU.mul(curtainU).negate()).mul(curl).mul(cellWindow);
 
       // Organic turbulent frothy impact boil where the pitching barrel lip slams into the front trough
-      const throwRef = curl.mul(frontScale.mul(0.68).add(H.mul(0.34)));
+      const throwRef = curl.mul(frontScale.mul(0.78).add(H.mul(0.38)));
       const impactCenter = float(-0.35).add(throwRef.mul(0.96));
       const impactU = s.sub(impactCenter).div(1.65);
       const impactFoam = exp(impactU.mul(impactU).negate())
         .mul(smoothstep(float(0.18), float(0.65), curl))
+        .mul(cellWindow)
         .mul(0.88);
       const shoreFoam = float(1).sub(smoothstep(float(0.18), float(0.62), depth)).mul(0.5);
       const surfFoam = clamp(shoreFoam.add(impactFoam), float(0), float(1));
@@ -616,23 +628,24 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       return mix(water, foamCol, foamCov as any);
     })();
 
-    // ── Layer 2: Dedicated High-Resolution Parabolic Pitching Barrel Lip Curtain Material ──
-    // Follows the EXACT refracted reef crest curve (2-step fixed point) and launches a silky-smooth
-    // 44-ring parabolic liquid curtain over the concave bowl — ZERO folding, ZERO pinching, ZERO creases!
-    const evalCurtainPoint = (xNode: any, vNode: any) => {
+    // ── Layer 2: Multi-Wave High-Resolution Parabolic Pitching Barrel Lip Curtains ──
+    // Renders 4 simultaneous wave curtains (slot ∈ {-1, 0, +1, +2} packed in positionGeometry.z) in ONE draw call!
+    // Each follows its exact refracted reef crest curve so every wave in the swell train barrels cleanly!
+    const evalCurtainPoint = (xNode: any, vNode: any, slotNode: any) => {
       const cosSafe = max(float(0.5), u.cosAngle);
+      const waveBaseZ = u.heroWaveZ.add(slotNode.mul(u.waveSpacingZ));
       // 2-iteration exact refracted crest line anchor at s0 = -0.35 (tangent inside the rounded crown!)
-      const wz0 = u.heroWaveZ.add(xNode.mul(u.dirX).div(cosSafe));
+      const wz0 = waveBaseZ.add(xNode.mul(u.dirX).div(cosSafe));
       const d0 = computeDepth(xNode, wz0);
       const lag1 = float(1.0)
         .sub(sqrt(clamp(d0.div(8.0), float(0.14), float(1.0))))
         .mul(0.35);
-      const wz1 = u.heroWaveZ.add(xNode.mul(u.dirX).add(lag1).add(0.35).div(cosSafe));
+      const wz1 = waveBaseZ.add(xNode.mul(u.dirX).add(lag1).add(0.35).div(cosSafe));
       const d1 = computeDepth(xNode, wz1);
       const lag2 = float(1.0)
         .sub(sqrt(clamp(d1.div(8.0), float(0.14), float(1.0))))
         .mul(0.35);
-      const wzCrown = u.heroWaveZ.add(xNode.mul(u.dirX).add(lag2).add(0.35).div(cosSafe));
+      const wzCrown = waveBaseZ.add(xNode.mul(u.dirX).add(lag2).add(0.35).div(cosSafe));
 
       const base = evaluateHeroWave(xNode, wzCrown);
       const c = base.curl;
@@ -665,7 +678,7 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
     lipMat.depthWrite = false;
 
     lipMat.positionNode = Fn(() => {
-      const lp = evalCurtainPoint(positionGeometry.x, positionGeometry.y);
+      const lp = evalCurtainPoint(positionGeometry.x, positionGeometry.y, positionGeometry.z);
       return vec3(lp.posX as any, lp.posY as any, lp.posZ as any);
     })();
 
@@ -673,9 +686,10 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const t = u.time;
       const wx = positionGeometry.x;
       const v = positionGeometry.y;
-      const lp = evalCurtainPoint(wx, v);
-      const lpX = evalCurtainPoint(wx.add(0.25), v);
-      const lpV = evalCurtainPoint(wx, v.add(0.025));
+      const slot = positionGeometry.z;
+      const lp = evalCurtainPoint(wx, v, slot);
+      const lpX = evalCurtainPoint(wx.add(0.25), v, slot);
+      const lpV = evalCurtainPoint(wx, v.add(0.025), slot);
 
       const dX = vec3(
         lpX.posX.sub(lp.posX) as any,
@@ -777,7 +791,8 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const t = u.time;
       const wx = positionGeometry.x;
       const v = positionGeometry.y;
-      const lp = evalCurtainPoint(wx, v);
+      const slot = positionGeometry.z;
+      const lp = evalCurtainPoint(wx, v, slot);
 
       // Crystal-clear backlit ocean glass across the pitching curtain (~0.42-0.58 opacity) so the
       // surfer stays clearly visible carving inside the tube, with brighter lacy spray at the falling edge!
@@ -799,11 +814,11 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
     return { oceanMat: mat, lipMat };
   }, [ocean, u, detailTex]);
 
-  // ONE single seamless unified mesh (320 along-coast x 220 cross-wave = 70,400 verts):
-  // Smooth C² non-linear packing puts ~10cm vertex resolution right across the curling barrel lip
-  // and relaxes seamlessly out to ±780m horizon & -240m past the beach — ZERO seams, creases, or faceting!
+  // ONE single seamless unified mesh (300 along-coast x 300 cross-wave = 90,000 verts):
+  // Smooth C² non-linear packing puts ~28cm ultra-smooth resolution on the active wave right at the surfer
+  // AND ~1m crisp resolution across 3-4 incoming & breaking waves in the periodic swell train!
   const oceanGeom = useMemo(() => {
-    const geom = new PlaneGeometry(2, 2, 320, 220);
+    const geom = new PlaneGeometry(2, 2, 300, 300);
     const pos = geom.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const xn = pos.getX(i); // [-1, +1]
@@ -813,14 +828,16 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const ax = Math.abs(xn);
       const worldX = Math.sign(xn) * (ax * 195 + ax * ax * ax * ax * ax * 585);
 
-      // Ultra-fine C² cross-shore packing around the pitching barrel lip (yn = 0):
-      //   yn ∈ [-0.45, +0.45] -> [-12m, +13m] (~10-13cm ultra-smooth hollow tube resolution!)
+      // Multi-wave C² cross-shore packing centered on the active wave (yn = 0):
+      //  - Active wave [-16m, +16m]: ~28cm ultra-smooth hollow tube resolution
+      //  - Adjacent incoming/preceding set waves [-130m, +180m]: ~0.9-1.4m smooth rolling swell crests
+      //  - Far horizon [+180m, +760m]: seamless stretch to the ocean horizon
       const ay = Math.abs(yn);
       let offsetZ: number;
       if (yn >= 0) {
-        offsetZ = ay * 20 + Math.pow(ay, 4) * 700;
+        offsetZ = ay * 42 + Math.pow(ay, 2.2) * 188 + Math.pow(ay, 6) * 530;
       } else {
-        offsetZ = -(ay * 19 + Math.pow(ay, 4) * 221);
+        offsetZ = -(ay * 42 + Math.pow(ay, 2.2) * 148 + Math.pow(ay, 5) * 90);
       }
 
       pos.setXY(i, worldX, offsetZ);
@@ -829,18 +846,43 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
     return geom;
   }, []);
 
-  // Dedicated 260 × 44 Parabolic Barrel Lip Curtain Geometry (wx ∈ [-195, +195], v ∈ [0, 1])
+  // Multi-Wave 4-Slot Parabolic Barrel Lip Curtain Geometry (slots: -1, 0, +1, +2 in 1 draw call!)
+  // Each slot is 220 × 36 (wx ∈ [-195, +195], v ∈ [0, 1], z = slot) so EVERY breaking wave in the train barrels!
   const lipGeom = useMemo(() => {
-    const geom = new PlaneGeometry(2, 2, 260, 44);
-    const pos = geom.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const xn = pos.getX(i); // [-1, +1]
-      const yn = pos.getY(i); // [-1, +1]
-      const worldX = xn * 195;
-      const v = (yn + 1) * 0.5; // 0 at rounded crown -> 1 at falling trough lip tip
-      pos.setXY(i, worldX, v);
+    const segX = 220;
+    const segV = 36;
+    const slots = [-1, 0, 1, 2];
+    const vertsPerStrip = (segX + 1) * (segV + 1);
+    const positions = new Float32Array(slots.length * vertsPerStrip * 3);
+    const indices: number[] = [];
+
+    let pIdx = 0;
+    for (let sIdx = 0; sIdx < slots.length; sIdx++) {
+      const slot = slots[sIdx];
+      const baseVert = sIdx * vertsPerStrip;
+      for (let iv = 0; iv <= segV; iv++) {
+        const v = iv / segV;
+        for (let ix = 0; ix <= segX; ix++) {
+          const wx = (ix / segX * 2 - 1) * 195;
+          positions[pIdx++] = wx;
+          positions[pIdx++] = v;
+          positions[pIdx++] = slot;
+        }
+      }
+      for (let iv = 0; iv < segV; iv++) {
+        for (let ix = 0; ix < segX; ix++) {
+          const a = baseVert + iv * (segX + 1) + ix;
+          const b = a + 1;
+          const c = a + (segX + 1);
+          const d = c + 1;
+          indices.push(a, c, b, b, c, d);
+        }
+      }
     }
-    pos.needsUpdate = true;
+
+    const geom = new BufferGeometry();
+    geom.setAttribute("position", new Float32BufferAttribute(positions, 3));
+    geom.setIndex(indices);
     return geom;
   }, []);
 
@@ -872,12 +914,15 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
 
     const dt = Math.min(delta, 0.05);
     const simT = simTimeRef.current;
-    const hero = getHeroWaveState(simT, swell);
+    const hero = getHeroWaveState(simT, swell, simStateRef.current.x, simStateRef.current.z);
     const angleRad = (swell.angleDeg * Math.PI) / 180;
     const hollow = Math.max(0, Math.min(1, (waveClass.iribarren - 0.35) / 0.85));
 
     u.time.value = clock.elapsedTime;
     u.heroWaveZ.value = hero.heroWaveZ;
+    u.waveTravelPhase.value = simT * kin.speedMs;
+    u.waveSpacingM.value = kin.waveSpacingM;
+    u.waveSpacingZ.value = hero.waveSpacingZ;
     u.sunDir.value.set(...palette.sunDir).normalize();
     u.deepColor.value.set(palette.waterColor);
     u.shallowColor.value.set(palette.shallowColor);
