@@ -209,26 +209,32 @@ function SimulationRig({
         s.z + 0.5,
       );
     } else if (cameraMode === "pov") {
-      // ── SURFER POV (First-Person GoPro / Head-Mounted Unobstructed View!) ──
-      // Rides at surfer's eye level looking down over the surfboard nose & steep drop.
-      // Automatically pitches gaze DOWNWARD at the top of the wave so you always clearly
-      // see both your surfboard nose/rails AND the steep glassy wall dropping below!
+      // ── SURFER POV (Wide-Angle GoPro View — Pulled Slightly Back for Full Board & Wave Context!) ──
+      // Wide 78° FOV and slightly zoomed-out tail-mount/over-shoulder perspective so you clearly see
+      // your whole surfboard, rails, curling barrel ceiling, and the steep wave wall down the line!
       const fwdX = Math.sin(s.headingRad);
       const fwdZ = -Math.cos(s.headingRad);
-      const eyeHeight = 0.72 + s.standBlend * 0.98;
-      // Slightly behind center so your surfboard deck, nose & rails sit cleanly in lower frame
-      const camX = s.x - fwdX * 0.65;
-      const camZ = s.z - fwdZ * 0.65;
-      const localWaterY = sampleWaveField(camX, camZ, simTimeRef.current, swell, bathy, waveClass).height;
-      const camY = Math.max(localWaterY + 0.7, s.y + eyeHeight);
+      const eyeHeight = 0.92 + s.standBlend * 1.12;
+      const camX = s.x - fwdX * 1.45;
+      const camZ = s.z - fwdZ * 1.45;
+      const localWaterY = sampleWaveField(
+        camX,
+        camZ,
+        simTimeRef.current,
+        swell,
+        bathy,
+        waveClass,
+        catchDifficulty === "advanced",
+      ).height;
+      const camY = Math.max(localWaterY + 0.85, s.y + eyeHeight);
 
       desiredPos.set(camX, camY, camZ);
 
-      // Look noticeably downward over the nose, pitching even further down when high on the wave crest!
+      // Look smoothly over the board nose & down the steep face, pitching downward higher on the crest!
       const heightRatio = Math.max(0, Math.min(1, (s.y + 0.2) / 2.2));
       const slopeRatio = Math.max(0, Math.min(1, s.localFaceSlopeDeg / 26));
-      const lookDist = 11.5;
-      const lookDownOffset = 2.6 + heightRatio * 3.1 + slopeRatio * 1.4;
+      const lookDist = 13.5;
+      const lookDownOffset = 2.4 + heightRatio * 2.8 + slopeRatio * 1.15;
 
       const lookYaw = s.headingRad + yaw;
       desiredLook.set(
@@ -236,6 +242,15 @@ function SimulationRig({
         camY - lookDownOffset + pitch * 8,
         camZ - Math.cos(lookYaw) * lookDist,
       );
+    }
+
+    // Smoothly widen FOV to 78° in Surfer POV (GoPro wide-angle!) and return to 54° in external views
+    if ("fov" in camera && typeof camera.fov === "number") {
+      const targetFov = cameraMode === "pov" ? 78 : 54;
+      if (Math.abs(camera.fov - targetFov) > 0.05) {
+        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
+        camera.updateProjectionMatrix();
+      }
     }
 
     const posLerp = cameraMode === "pov" ? Math.min(1, dt * 16) : Math.min(1, dt * 5.2);
