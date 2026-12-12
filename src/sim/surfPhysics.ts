@@ -1017,39 +1017,28 @@ export function stepSurferPhysics(
     }
 
     if (wantsAirNow && canLaunchAir) {
-      // Air height & hangtime driven directly by approach speed up the face (plus slight board agility factor)!
+      // Natural lip release: keep the surfer's EXACT heading, pose, and horizontal momentum (ZERO frame-1 snap!)
+      // Vertical release velocity scales smoothly with approach speed up the face!
       const boardAirPop = 0.88 + clamp(spec.turnAgility, 0.6, 1.45) * 0.14;
-      const launchVy = clamp((state.speedMs - 1.2) * 0.92, 3.4, 8.2) * boardAirPop;
+      const launchVy = clamp((state.speedMs - 1.5) * 0.78, 3.0, 6.8) * boardAirPop;
       const airGravity = G * 0.9;
       state.airVy = launchVy;
-      state.airHeightM = 0.08;
+      state.airHeightM = 0;
       state.airElapsedSec = 0;
-      state.airDurationSec = Math.max(0.6, (2 * launchVy) / airGravity);
-      state.airPeakHeightM = 0.08;
+      state.airDurationSec = Math.max(0.55, (2 * launchVy) / airGravity);
+      state.airPeakHeightM = 0;
       state.airIsCombo = state.bottomTurnPower >= 0.65;
       state.airIsSpin360 = false;
       state.airSpinTotalRad = 0;
       state.airSpinRad = 0;
-      state.airPitchTweak = 0.28;
-      state.airRollTweak = steer * 0.25;
+      state.airPitchTweak = 0;
+      state.airRollTweak = 0;
       state.airBufferSec = 0;
       state.bottomTurnPower = 0;
       state.stamina = Math.max(0, state.stamina - 8);
-      state.sprayIntensity = 1.0;
+      state.sprayIntensity = 0.95;
 
-      // Project cleanly out over the open face (lip kicks you forward at >= 1.15x wave speed
-      // so you soar out over the transition and stomp the landing back on the steep face!)
-      const airSwellRad = (swell.angleDeg * Math.PI) / 180;
-      const airWDirX = Math.sin(airSwellRad);
-      const airWDirZ = -Math.cos(airSwellRad);
-      const curAirCross = state.vx * airWDirX + state.vz * airWDirZ;
-      const targetAirCross = Math.max(curAirCross + 1.4, wave.phaseSpeed * 1.18);
-      const addCross = targetAirCross - curAirCross;
-      state.vx += airWDirX * addCross;
-      state.vz += airWDirZ * addCross;
-      // Align landing heading smoothly down the face so you ride away cleanly on stomp!
-      state.headingRad = clamp(state.headingRad * 0.65, -1.2, 1.2);
-      state.maneuverBanner = `🚀 ${state.speedMs.toFixed(1)} m/s LIP AIR — STEER & SPIN WITH ←→↑↓!`;
+      state.maneuverBanner = `🚀 ${state.speedMs.toFixed(1)} m/s LIP RELEASE — STEER WITH ←→↑↓!`;
       state.maneuverTimer = 1.25;
     }
 
@@ -1062,6 +1051,16 @@ export function stepSurferPhysics(
       state.airVy -= airGravity * clampedDt;
       state.airHeightM += state.airVy * clampedDt;
       state.airPeakHeightM = Math.max(state.airPeakHeightM, state.airHeightM);
+
+      // Gentle continuous lip-projection carry (no sudden frame-1 velocity kick!) so natural momentum
+      // arcs smoothly out over the transition and lands cleanly back on the face.
+      const curAirCross = state.vx * waveDirX + state.vz * waveDirZ;
+      const targetAirCross = wave.phaseSpeed * 1.1;
+      if (curAirCross < targetAirCross) {
+        const smoothCarry = (targetAirCross - curAirCross) * Math.min(1, clampedDt * 2.6);
+        state.vx += waveDirX * smoothCarry;
+        state.vz += waveDirZ * smoothCarry;
+      }
 
       // Live arrow-key mid-air board movement — matches the natural rate & rail inertia of turning in the water!
       //  - Medium speed + ←/→ = clean Air to Re-Entry (~90°-140° pivot back down the face!)
