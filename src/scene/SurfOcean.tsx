@@ -279,35 +279,35 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
 
     const computeDepth = (xNode: any, zNode: any) => {
       const distFromShore = max(float(0), zNode.add(112));
-      const baseDepth = distFromShore.mul(float(0.036).add(u.bathySlope.mul(0.48)));
+      const baseDepth = distFromShore.mul(float(0.068).add(u.bathySlope.mul(0.52)));
 
       const barHalfWidthX = float(68).sub(u.barFocus.mul(22));
-      const barHalfWidthZ = clamp(float(20).sub(u.bathySlope.mul(55)), float(8), float(22));
+      const barHalfWidthZ = clamp(float(18).sub(u.bathySlope.mul(50)), float(7), float(19));
 
       // 0: A-Frame
-      const zBar0 = float(16).sub(abs(xNode).mul(float(0.28).add(u.barFocus.mul(0.22))));
+      const zBar0 = float(24).sub(abs(xNode).mul(float(0.58).add(u.barFocus.mul(0.24))));
       const dx0 = xNode.div(barHalfWidthX.mul(1.9));
-      const dz0 = zNode.sub(zBar0).div(barHalfWidthZ.mul(1.15));
+      const dz0 = zNode.sub(zBar0).div(barHalfWidthZ.mul(1.1));
       const inf0 = exp(dx0.mul(dx0).mul(0.32).add(dz0.mul(dz0)).negate());
 
-      // 1: Right Point
-      const zBar1 = float(26).sub(xNode.add(115).mul(float(0.32).add(u.barFocus.mul(0.22))));
-      const dz1 = zNode.sub(zBar1).div(barHalfWidthZ.mul(1.2));
+      // 1: Right Point (~38-42° makeable peeling reef!)
+      const zBar1 = float(32).sub(xNode.add(100).mul(float(0.6).add(u.barFocus.mul(0.26))));
+      const dz1 = zNode.sub(zBar1).div(barHalfWidthZ.mul(1.15));
       const xMask1 = float(1)
-        .sub(smoothstep(float(130), float(185), xNode))
-        .mul(smoothstep(float(-165), float(-115), xNode));
-      const inf1 = exp(dz1.mul(dz1).negate()).mul(float(0.25).add(xMask1.mul(0.75)));
+        .sub(smoothstep(float(110), float(185), xNode))
+        .mul(smoothstep(float(-165), float(-108), xNode));
+      const inf1 = exp(dz1.mul(dz1).negate()).mul(float(0.2).add(xMask1.mul(0.8)));
 
-      // 2: Left Reef
-      const zBar2 = float(26).add(xNode.sub(115).mul(float(0.32).add(u.barFocus.mul(0.22))));
-      const dz2 = zNode.sub(zBar2).div(barHalfWidthZ.mul(1.2));
-      const xMask2 = smoothstep(float(-185), float(-130), xNode).mul(
-        float(1).sub(smoothstep(float(115), float(165), xNode)),
+      // 2: Left Reef (mirror ~38-42° makeable peeling reef!)
+      const zBar2 = float(32).add(xNode.sub(100).mul(float(0.6).add(u.barFocus.mul(0.26))));
+      const dz2 = zNode.sub(zBar2).div(barHalfWidthZ.mul(1.15));
+      const xMask2 = smoothstep(float(-185), float(-110), xNode).mul(
+        float(1).sub(smoothstep(float(108), float(165), xNode)),
       );
-      const inf2 = exp(dz2.mul(dz2).negate()).mul(float(0.25).add(xMask2.mul(0.75)));
+      const inf2 = exp(dz2.mul(dz2).negate()).mul(float(0.2).add(xMask2.mul(0.8)));
 
       // 3: Beachbreak
-      const zBar3 = float(4).add(cos(xNode.mul(0.065)).mul(float(5.0).mul(u.barFocus)));
+      const zBar3 = float(6).add(cos(xNode.mul(0.065)).mul(float(6.5).mul(u.barFocus)));
       const dz3 = zNode.sub(zBar3).div(barHalfWidthZ);
       const inf3 = exp(dz3.mul(dz3).negate()).mul(0.95);
 
@@ -319,9 +319,9 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const zBar = zBar0.mul(is0).add(zBar1.mul(is1)).add(zBar2.mul(is2)).add(zBar3.mul(is3));
       const ridgeInf = inf0.mul(is0).add(inf1.mul(is1)).add(inf2.mul(is2)).add(inf3.mul(is3));
 
-      const offshoreFade = float(1).sub(smoothstep(float(28), float(82), zNode));
+      const offshoreFade = float(1).sub(smoothstep(float(38), float(92), zNode));
       const shoreFade = smoothstep(float(-108), float(-86), zNode);
-      const weight = clamp(ridgeInf.mul(offshoreFade).mul(shoreFade), float(0), float(0.92));
+      const weight = clamp(ridgeInf.mul(offshoreFade).mul(shoreFade), float(0), float(0.94));
 
       const targetDepth = max(
         float(0.35),
@@ -668,7 +668,8 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
     const lipMat = new MeshBasicNodeMaterial();
     lipMat.side = DoubleSide;
     lipMat.transparent = true;
-    lipMat.depthWrite = true;
+    // Translucent crystal-clear barrel glass so you can ALWAYS see the surfer carving inside the tube!
+    lipMat.depthWrite = false;
 
     lipMat.positionNode = Fn(() => {
       const lp = evalCurtainPoint(positionGeometry.x, positionGeometry.y);
@@ -785,9 +786,10 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const v = positionGeometry.y;
       const lp = evalCurtainPoint(wx, v);
 
-      // Organic lacy spray dissolve right at trough impact (soft feathered edges, zero hard cut!)
+      // Crystal-clear backlit ocean glass across the pitching curtain (~0.42-0.58 opacity) so the
+      // surfer stays clearly visible carving inside the tube, with brighter lacy spray at the falling edge!
       const curlVis = smoothstep(float(0.1), float(0.24), lp.c);
-      const crownBlend = smoothstep(float(0.0), float(0.09), lp.vClamped);
+      const crownBlend = smoothstep(float(0.0), float(0.12), lp.vClamped);
       const arcDist = lp.vClamped.mul(max(float(1.5), lp.throwDist));
       const edgeNoise1 = texture(detailTex, vec2(wx.mul(0.35), arcDist.mul(0.65).sub(t.mul(0.85)))).b;
       const edgeNoise2 = texture(detailTex, vec2(wx.mul(0.92), arcDist.mul(1.4).sub(t.mul(1.3)))).a;
@@ -795,7 +797,10 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const tipFade = float(1.0).sub(
         smoothstep(float(0.76), float(1.0), lp.vClamped.add(edgeBreakup)),
       );
-      return clamp(curlVis.mul(crownBlend).mul(tipFade), float(0.0), float(1.0));
+      // Thin glowing window in the mid-curtain (0.44 alpha) -> slightly denser near crown & frothy lip edge (0.68)
+      const windowU = lp.vClamped.sub(0.48).div(0.34);
+      const sheetOpacity = float(0.64).sub(exp(windowU.mul(windowU).negate()).mul(0.22));
+      return clamp(curlVis.mul(crownBlend).mul(tipFade).mul(sheetOpacity), float(0.0), float(0.75));
     })();
 
     return { oceanMat: mat, lipMat };
@@ -953,12 +958,13 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
         frustumCulled={false}
         dispose={null}
       />
-      {/* Dedicated 260×44 Parabolic Pitching Barrel Lip Curtain (Locked to Refracted Reef Crest!) */}
+      {/* Dedicated 260×44 Parabolic Pitching Barrel Lip Curtain (Translucent Glass Over Surfer!) */}
       <mesh
         key={`${lipGeom.uuid}-${lipMat.uuid}`}
         geometry={lipGeom}
         material={lipMat}
         position={[0, 0, 0]}
+        renderOrder={2}
         visible={swell.barrelMode !== false}
         frustumCulled={false}
         dispose={null}

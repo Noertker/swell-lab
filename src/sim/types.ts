@@ -263,6 +263,10 @@ export interface SurferSimState {
   cutbackCooldownSec: number;
   /** Seconds spent continuously inside the heavy falling barrel lip guillotine (grace window before wipeout) */
   lipHitExposureSec: number;
+  /** True when actively tucked inside the hollow barrel tube */
+  inBarrel: boolean;
+  /** Smooth 0..1 barrel-stall intensity (Hold SPACE or ↓ while riding to hand-drag & stall!) */
+  stallBlend: number;
   /** Incremented whenever a wave ride ends or wipes out so Comp Mode captures the exact breakdown */
   lastCompletedWaveId: number;
   lastCompletedWave: WaveScoreBreakdown | null;

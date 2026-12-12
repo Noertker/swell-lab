@@ -218,7 +218,8 @@ export function SurferAndBoard({
     const smoothSb = sb * sb * (3 - 2 * sb);
     const snapArc = smoothSb > 0.35 && s.snapPulse > 0.01 ? Math.sin(s.snapPulse * Math.PI) : 0;
     const bt = smoothSb > 0.35 ? s.bottomTurnDepth : 0; // 0..1 deep bottom-turn compression!
-    const inBarrelTuck = smoothSb > 0.35 && s.banner === "IN THE BARREL!" ? 0.55 : 0;
+    const stall = smoothSb > 0.35 ? s.stallBlend : 0; // 0..1 barrel hand-drag stall!
+    const inBarrelTuck = smoothSb > 0.35 && (s.inBarrel || stall > 0.25) ? 0.5 : 0;
     const railDir = s.railLean >= 0 ? 1 : -1;
     const pumpSquat =
       smoothSb > 0.35 && (s.pumpPulse > 0.01 || snapArc > 0.01 || inBarrelTuck > 0)
@@ -248,6 +249,7 @@ export function SurferAndBoard({
     //   +0.27m aft of pelvis) sits DEAD-CENTER on the tail traction pad (z = boardLengthM * 0.32)!
     const standRigZ = boardLengthM * 0.32 - 0.27;
     if (surferRigRef.current) {
+      surferRigRef.current.visible = !hideSurferBody;
       if (isWipeout) {
         // Visually knocked clean OFF the surfboard and tumbling into the whitewater!
         surferRigRef.current.position.set(
@@ -384,10 +386,11 @@ export function SurferAndBoard({
       const proneElbowX = 0.72 + rStroke * 0.38;
 
       // Frontside BT: trailing/inside right hand drops LOW & extends forward to skim/graze the glassy wave face!
+      // Barrel Stall (Hold SPACE): trailing hand reaches straight into the glassy wave wall for a classic hand-drag stall!
       // Backside BT: trailing right arm sweeps wide & high for rotational drive back up the wall!
-      const standShoulderX = -0.14 + pumpSquat * 0.38 + frontsideBT * 0.96 + backsideBT * 0.44;
-      const standShoulderZ = 0.74 + pumpSquat * 0.16 - frontsideBT * 0.48 + backsideBT * 0.46;
-      const standElbowX = 0.66 + pumpSquat * 0.26 - frontsideBT * 0.46 - backsideBT * 0.16;
+      const standShoulderX = -0.14 + pumpSquat * 0.38 + frontsideBT * 0.96 + backsideBT * 0.44 + stall * 0.88;
+      const standShoulderZ = 0.74 + pumpSquat * 0.16 - frontsideBT * 0.48 + backsideBT * 0.46 - stall * 0.32;
+      const standElbowX = 0.66 + pumpSquat * 0.26 - frontsideBT * 0.46 - backsideBT * 0.16 - stall * 0.45;
 
       rightUpperArmRef.current.rotation.order = "ZXY";
       rightUpperArmRef.current.rotation.x = lerp(proneShoulderX, standShoulderX, smoothSb);

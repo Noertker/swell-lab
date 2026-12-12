@@ -36,40 +36,42 @@ export function getBathymetryDepth(
   const { shape, slope, barDepth, barFocus } = bathy;
 
   const distFromShore = Math.max(0, z + 112);
-  const baseDepth = distFromShore * (0.036 + slope * 0.48);
+  // Deeper open channel away from the reef ridge so shoulders stay wide open (ZERO closeouts!)
+  const baseDepth = distFromShore * (0.068 + slope * 0.52);
 
   const barHalfWidthX = 68 - barFocus * 22;
-  const barHalfWidthZ = clamp(20 - slope * 55, 8, 22);
+  const barHalfWidthZ = clamp(18 - slope * 50, 7, 19);
 
   let zBar = 4;
   let ridgeInfluence = 0;
 
   if (shape === "a-frame") {
-    zBar = 16 - Math.abs(x) * (0.28 + barFocus * 0.22);
+    // Crisp ~36-40° V-peak peeling makeably both left and right with open glassy shoulders!
+    zBar = 24 - Math.abs(x) * (0.58 + barFocus * 0.24);
     const dx = x / (barHalfWidthX * 1.9);
-    const dz = (z - zBar) / (barHalfWidthZ * 1.15);
+    const dz = (z - zBar) / (barHalfWidthZ * 1.1);
     ridgeInfluence = Math.exp(-(dx * dx * 0.32 + dz * dz));
   } else if (shape === "right-point") {
-    // Diagonal point reef: outer peak at x = -115, z = +26 peeling smoothly to x = +145, z = -90!
-    zBar = 26 - (x + 115) * (0.32 + barFocus * 0.22);
-    const dz = (z - zBar) / (barHalfWidthZ * 1.2);
-    const xMask = smoothstep(185, 130, x) * smoothstep(-165, -115, x);
-    ridgeInfluence = Math.exp(-(dz * dz)) * (0.25 + 0.75 * xMask);
+    // ~38-42° diagonal point reef: outer peak at (-100, +32) peeling slowly & makeably right!
+    zBar = 32 - (x + 100) * (0.6 + barFocus * 0.26);
+    const dz = (z - zBar) / (barHalfWidthZ * 1.15);
+    const xMask = smoothstep(185, 110, x) * smoothstep(-165, -108, x);
+    ridgeInfluence = Math.exp(-(dz * dz)) * (0.2 + 0.8 * xMask);
   } else if (shape === "left-reef") {
-    // Mirror diagonal reef: outer peak at x = +115, z = +26 peeling left to x = -145, z = -90!
-    zBar = 26 + (x - 115) * (0.32 + barFocus * 0.22);
-    const dz = (z - zBar) / (barHalfWidthZ * 1.2);
-    const xMask = smoothstep(-185, -130, x) * smoothstep(165, 115, x);
-    ridgeInfluence = Math.exp(-(dz * dz)) * (0.25 + 0.75 * xMask);
+    // Mirror ~38-42° diagonal reef: outer peak at (+100, +32) peeling slowly & makeably left!
+    zBar = 32 + (x - 100) * (0.6 + barFocus * 0.26);
+    const dz = (z - zBar) / (barHalfWidthZ * 1.15);
+    const xMask = smoothstep(-185, -110, x) * smoothstep(165, 108, x);
+    ridgeInfluence = Math.exp(-(dz * dz)) * (0.2 + 0.8 * xMask);
   } else {
-    zBar = 4 + Math.cos(x * 0.065) * (5.0 * barFocus);
+    zBar = 6 + Math.cos(x * 0.065) * (6.5 * barFocus);
     const dz = (z - zBar) / barHalfWidthZ;
     ridgeInfluence = Math.exp(-(dz * dz)) * 0.95;
   }
 
-  const offshoreFade = smoothstep(82, 28, z);
+  const offshoreFade = smoothstep(92, 38, z);
   const shoreFade = smoothstep(-108, -86, z);
-  const weight = clamp(ridgeInfluence * offshoreFade * shoreFade, 0, 0.92);
+  const weight = clamp(ridgeInfluence * offshoreFade * shoreFade, 0, 0.94);
 
   const targetDepth = Math.max(0.35, barDepth + Math.max(0, z - zBar) * slope * 0.35);
   const blended = baseDepth * (1 - weight) + targetDepth * weight;
@@ -352,26 +354,51 @@ export function sampleWaveField(
   // Pure glassy unbroken wave (no breaking foam smear)
   const foam = 0;
 
-  // Exact Parabolic Barrel Lip Ceiling & Guillotine Impact Zone (matches SurfOcean.tsx 1-to-1!)
+  // Exact Parabolic Barrel Front Crashing Lip Wall vs Open Tube End (mirrors SurfOcean.tsx evalCurtainPoint 1-to-1!):
+  // Evaluates curl & throwDist at the EXACT refracted crest `zCrown(x)` that launches the falling lip,
+  // so the front crashing curtain collision matches the visual waterfall splashdown to the centimeter
+  // while the open tube end (curlCrown < 0.65) and inner concave pocket stay 100% open to enter & exit!
   let barrelLipHeightM: number | null = null;
   let barrelLipHitZone = false;
-  if (barrelActive > 0 && curl > 0.32) {
-    const crownAnchorS = -0.35 + evalSurfableShift(-0.35);
-    const yCrown = evalSurfableHeight(-0.35);
-    // Wider barrel throw clears the entire riding face & lands cleanly out in the lower trough!
-    const throwDist = curl * (frontScale * 0.68 + H * 0.34);
-    const sRel = s - crownAnchorS;
-    if (throwDist > 1.4 && sRel >= 0 && sRel <= throwDist * 1.06) {
-      const u = clamp(sRel / throwDist, 0, 1);
-      const v = clamp(Math.asin(u) / (Math.PI * 0.55), 0, 1);
-      const crownArch = curl * H * 0.12 * Math.sin(Math.min(1, v * 1.45) * Math.PI);
-      const fall = curl * (yCrown + H * 0.18) * Math.pow(Math.max(0.0001, v), 2.45);
-      const lipY = yCrown + crownArch - fall;
-      // Only expose lip height as a collision hazard on the steepest descending tip (v >= 0.82)
-      // leaving a huge wide-open hollow barrel cavern where the surfer can safely tuck & race out!
-      barrelLipHeightM = v >= 0.82 ? lipY : null;
-      // Crisp falling waterfall guillotine impact line right at the splashdown zone (curl >= 0.62)
-      barrelLipHitZone = curl >= 0.62 && sRel >= throwDist * 0.92 && sRel <= throwDist * 1.03;
+  if (barrelActive > 0) {
+    const cosSafe = Math.max(0.5, Math.cos(angleRad));
+    const wz0 = hero.heroWaveZ + (x * dirX) / cosSafe;
+    const d0 = getBathymetryDepth(x, wz0, bathy);
+    const lag1 = (1 - Math.sqrt(clamp(d0 / 8, 0.14, 1))) * (7.5 + bathy.barFocus * 4.5);
+    const wz1 = hero.heroWaveZ + (x * dirX + lag1 + 0.35) / cosSafe;
+    const d1 = getBathymetryDepth(x, wz1, bathy);
+    const lag2 = (1 - Math.sqrt(clamp(d1 / 8, 0.14, 1))) * (7.5 + bathy.barFocus * 4.5);
+    const wzCrown = hero.heroWaveZ + (x * dirX + lag2 + 0.35) / cosSafe;
+
+    const dCrown = getBathymetryDepth(x, wzCrown, bathy);
+    const shoalCrown = clamp(Math.pow(7.2 / Math.max(0.65, dCrown), 0.27), 0.9, 1.72);
+    const rawHCrown = swell.height * 1.08 * shoalCrown * periodFactor;
+    const breakCrown = smoothstep(0.65, 1.45, rawHCrown / Math.max(0.5, dCrown));
+    const innerCrown = smoothstep(-110, -82, wzCrown);
+    const HCrown = rawHCrown * (0.18 + 0.82 * innerCrown) * coastFade;
+    const steepCrown = smoothstep(0.1, 0.9, breakCrown) * (0.35 + 0.65 * hollowness);
+    const curlCrown =
+      smoothstep(0.24, 0.86, breakCrown) *
+      (0.18 + 0.82 * hollowness) *
+      smoothstep(-98, -64, wzCrown) *
+      coastFade;
+
+    if (curlCrown >= 0.65) {
+      const fScaleCrown = kin.frontWidthM * (1.06 - 0.34 * steepCrown);
+      const throwDist = curlCrown * (fScaleCrown * 0.68 + HCrown * 0.34);
+      // Travel distance of surfer ahead of the crown anchor (positive = shoreward in front of crown)
+      const crownTravel = x * dirX + wzCrown * dirZ;
+      const crownShift = fScaleCrown * (0.08 + 0.12 * steepCrown);
+      const sRel = pointTravel - (crownTravel + crownShift);
+
+      if (throwDist > 1.8 && sRel >= throwDist * 0.84 && sRel <= throwDist * 1.08) {
+        const u = clamp(sRel / throwDist, 0, 1);
+        const v = clamp(Math.asin(u) / (Math.PI * 0.55), 0, 1);
+        const crownArch = curlCrown * HCrown * 0.12 * Math.sin(Math.min(1, v * 1.45) * Math.PI);
+        const fall = curlCrown * (HCrown + HCrown * 0.18) * Math.pow(Math.max(0.0001, v), 2.45);
+        barrelLipHeightM = HCrown + crownArch - fall;
+        barrelLipHitZone = true;
+      }
     }
   }
 

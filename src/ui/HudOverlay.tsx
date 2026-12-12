@@ -109,18 +109,20 @@ export function HudOverlay({
 
   const applySpotPreset = (preset: "point" | "crumbler" | "aframe" | "barrel") => {
     if (preset === "point") {
-      // Classic Rincon / J-Bay endless peeling right point break!
-      setSwell((s) => ({ ...s, height: 2.3, period: 15, angleDeg: -14, preset: "golden" }));
-      setBathy({ shape: "right-point", slope: 0.062, barDepth: 1.15, barFocus: 0.55 });
+      // Makeable Right Point Barrel (~4.1 m/s peel speed, wide-open glassy exit shoulder!)
+      setSwell((s) => ({ ...s, height: 2.6, period: 15, angleDeg: 12, preset: "tropical", barrelMode: true }));
+      setBathy({ shape: "right-point", slope: 0.088, barDepth: 0.92, barFocus: 0.64 });
     } else if (preset === "crumbler") {
-      setSwell((s) => ({ ...s, height: 1.4, period: 10, angleDeg: -10, preset: "tropical" }));
-      setBathy({ shape: "right-point", slope: 0.034, barDepth: 1.8, barFocus: 0.45 });
+      // Clean mellow glassy longboard cruiser
+      setSwell((s) => ({ ...s, height: 1.5, period: 11, angleDeg: 10, preset: "tropical", barrelMode: false }));
+      setBathy({ shape: "right-point", slope: 0.036, barDepth: 1.75, barFocus: 0.45 });
     } else if (preset === "aframe") {
-      setSwell((s) => ({ ...s, height: 2.1, period: 13, angleDeg: 4, preset: "tropical" }));
-      setBathy({ shape: "a-frame", slope: 0.068, barDepth: 1.2, barFocus: 0.65 });
+      setSwell((s) => ({ ...s, height: 2.2, period: 13, angleDeg: 0, preset: "tropical", barrelMode: true }));
+      setBathy({ shape: "a-frame", slope: 0.078, barDepth: 1.05, barFocus: 0.62 });
     } else {
-      setSwell((s) => ({ ...s, height: 2.8, period: 16, angleDeg: 16, preset: "golden", barrelMode: true }));
-      setBathy({ shape: "left-reef", slope: 0.105, barDepth: 0.85, barFocus: 0.72 });
+      // Mirror Makeable Left Point Barrel (~4.1 m/s peel speed, golden backlit tube!)
+      setSwell((s) => ({ ...s, height: 2.6, period: 15, angleDeg: -12, preset: "golden", barrelMode: true }));
+      setBathy({ shape: "left-reef", slope: 0.088, barDepth: 0.92, barFocus: 0.64 });
     }
   };
 
@@ -300,10 +302,10 @@ export function HudOverlay({
               <div className="section-label">Wave Presets</div>
               <div className="chip-grid-2">
                 <button type="button" className="chip-btn" onClick={() => applySpotPreset("point")}>
-                  Endless Point
+                  Right Pt Barrel
                 </button>
                 <button type="button" className="chip-btn" onClick={() => applySpotPreset("barrel")}>
-                  Hollow Left Pt
+                  Left Pt Barrel
                 </button>
                 <button type="button" className="chip-btn" onClick={() => applySpotPreset("aframe")}>
                   A-Frame Peeler
@@ -820,17 +822,13 @@ export function HudOverlay({
           <div className="controls-legend">
             <span>
               <kbd>←</kbd>
-              <kbd>→</kbd> Steer 360° &amp; Carve
+              <kbd>→</kbd> Steer, Carve &amp; Pump
             </span>
             <span>
-              <kbd>↑</kbd>
-              <kbd>↓</kbd> Cruise Paddle / Trim
+              <kbd>↑</kbd> Cruise Paddle / Trim
             </span>
             <span>
-              <kbd>Tap SPACE</kbd> Stroke / Pump
-            </span>
-            <span>
-              <kbd>Hold SPACE</kbd> Burst Sprint
+              <kbd>Hold SPACE</kbd> Burst / Barrel Stall
             </span>
             <span>
               <kbd>SPACE</kbd> / <kbd>↑</kbd> Pop Up

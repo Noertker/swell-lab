@@ -336,6 +336,8 @@ export function createInitialSurferState(bathy: BathymetryConfig): SurferSimStat
     cutbackPeakHeadingRad: 0,
     cutbackCooldownSec: 0,
     lipHitExposureSec: 0,
+    inBarrel: false,
+    stallBlend: 0,
     lastCompletedWaveId: 0,
     lastCompletedWave: null,
   };
@@ -502,6 +504,8 @@ export function stepSurferPhysics(
     state.z += state.vz * clampedDt;
     state.y = wave.height - (state.phase === "wipeout" ? 0.35 : 0.04);
     state.standBlend = Math.max(0, state.standBlend - clampedDt * 3.5);
+    state.inBarrel = false;
+    state.stallBlend = 0;
     state.stamina = Math.min(100, state.stamina + clampedDt * 22);
     state.isBursting = false;
     state.sprayIntensity = state.phase === "wipeout" ? Math.max(0, state.recoveryTimer * 0.4) : 0;
@@ -748,19 +752,24 @@ export function stepSurferPhysics(
     const turnScrub = Math.exp(-(0.18 + Math.abs(state.railLean) * (snappingDown ? 0.45 : 0.28)) * clampedDt);
     const railSpeed = Math.max(forwardSpeed, currentSpeed * turnScrub);
 
+    // 2.5) BARREL STALL: Hold SPACE (or ↓) while riding to sink the tail & drag your hand in the wall,
+    //      smoothly scrubbing down-the-line speed so the peeling barrel catches up and covers you!
+    const isStalling = input.spaceDown || input.down;
+    state.stallBlend += ((isStalling ? 1 : 0) - state.stallBlend) * Math.min(1, clampedDt * 8.5);
+
     const flowFactor = clamp(railSpeed / 3.8, 0.2, 1.35);
-    const trimFactor = input.up ? 1.14 : input.down ? 0.55 : 1.0;
+    const trimFactor = input.up ? 1.15 : isStalling ? 0.32 : 1.0;
 
     const liftDrive =
       onFrontWall && pocketEnergy > 0.04
         ? metrics.liftThrustRating * pocketEnergy * (1.85 + 1.55 * flowFactor) * trimFactor
         : 0;
 
-    // 3) Active Surf Pumping (rhythmic SPACE tap OR alternating rail-to-rail S-turns)
+    // 3) Active Surf Pumping — Turning (←/→ rail-to-rail S-turns) IS Pumping!
     let railSwitchPump = false;
     if (steer !== 0 && steer !== state.lastSteerSign) {
       const sinceFlip = time - state.lastSteerFlipSec;
-      if (state.lastSteerSign !== 0 && sinceFlip >= 0.24 && sinceFlip <= 1.25) {
+      if (state.lastSteerSign !== 0 && sinceFlip >= 0.22 && sinceFlip <= 1.35) {
         railSwitchPump = true;
       }
       state.lastSteerSign = steer;
@@ -768,20 +777,19 @@ export function stepSurferPhysics(
     }
 
     let pumpImpulse = 0;
-    const wantsPump = newSpaceTap || railSwitchPump;
-    if (wantsPump && state.stamina > 3 && sDist > -0.3) {
+    if (railSwitchPump && !isStalling && state.stamina > 3 && sDist > -0.3) {
       const cadence = time - state.lastPumpTimeSec;
       const minCadence = 0.24 + (board.lengthFt - 5.5) * 0.045;
       if (cadence >= minCadence) {
         state.lastPumpTimeSec = time;
         const rhythmQuality =
-          cadence < minCadence * 1.35 ? 0.72 : cadence <= 1.15 ? 1.0 : 0.82;
-        const strengthFactor = 0.72 + (surfer.strength / 100) * 0.52;
+          cadence < minCadence * 1.35 ? 0.78 : cadence <= 1.2 ? 1.0 : 0.85;
+        const strengthFactor = 0.75 + (surfer.strength / 100) * 0.52;
         const boardPumpAgility = clamp(spec.turnAgility * (0.85 + (1 - board.rocker) * 0.25), 0.55, 1.55);
-        const wavePumpLeverage = onFrontWall ? 0.22 + clamp(pocketEnergy, 0, 1.2) * 0.95 : 0.08;
+        const wavePumpLeverage = onFrontWall ? 0.28 + clamp(pocketEnergy, 0, 1.2) * 0.98 : 0.08;
 
         pumpImpulse =
-          (newSpaceTap ? 1.55 : 1.05) *
+          1.45 *
           rhythmQuality *
           strengthFactor *
           boardPumpAgility *
@@ -790,7 +798,7 @@ export function stepSurferPhysics(
         state.pumpPulse = 1.0;
         state.ridePumps += 1;
         state.pumpBoostMeter = clamp(pumpImpulse / 2.2, 0.2, 1.0);
-        state.stamina = Math.max(0, state.stamina - (newSpaceTap ? 4.2 : 2.0));
+        state.stamina = Math.max(0, state.stamina - 2.2);
         state.sprayIntensity = Math.max(state.sprayIntensity, 0.85);
       }
     } else {
@@ -800,17 +808,24 @@ export function stepSurferPhysics(
     state.currentSlopePush = Math.max(0, gravityPush);
     state.currentLiftThrust = liftDrive + bottomTurnDrive;
 
-    // 4) Hydrodynamic Drag + Carve Edge Drag (deep bottom turns hold speed via stored rail spring!)
+    // 4) Hydrodynamic Drag + Barrel Stall Tail Brake + Carve Edge Drag
     const flatWaterPenalty = onFrontWall ? 1.0 : 1.65;
-    const stallDrag = input.down ? 0.55 : 0;
+    const stallDrag = state.stallBlend * 1.25;
     const carveEdgeDrag = Math.abs(state.railLean) * (doingBottomTurn ? 0.05 : 0.12);
-    const quadDrag = (0.044 * metrics.dragIndex + stallDrag * 0.06) * railSpeed * railSpeed;
-    const linDrag = (0.21 * metrics.dragIndex * flatWaterPenalty + stallDrag * 0.35 + carveEdgeDrag) * railSpeed;
+    const quadDrag = (0.044 * metrics.dragIndex + stallDrag * 0.11) * railSpeed * railSpeed;
+    const linDrag = (0.21 * metrics.dragIndex * flatWaterPenalty + stallDrag * 0.65 + carveEdgeDrag) * railSpeed;
 
     const netForwardAccel = gravityPush + liftDrive + bottomTurnDrive - quadDrag - linDrag;
     const snapSpeedFloor = snappingDown ? Math.min(currentSpeed, Math.max(4.8, wave.phaseSpeed * 0.96)) : 0;
+    // While stalling on the face, keep enough minimum glide speed (~2.6 m/s) so you stay on plane
+    // as the barrel lip overtakes you, without bogging off the back of the wave!
+    const stallGlideFloor = isStalling && onFrontWall ? Math.min(currentSpeed, 2.75) : 0;
     const newRailSpeed = clamp(
-      Math.max(railSpeed + netForwardAccel * clampedDt + pumpImpulse + snapSpeedBoost, snapSpeedFloor),
+      Math.max(
+        railSpeed + netForwardAccel * clampedDt + pumpImpulse + snapSpeedBoost,
+        snapSpeedFloor,
+        stallGlideFloor,
+      ),
       0.0,
       12.2,
     );
@@ -893,7 +908,9 @@ export function stepSurferPhysics(
       wc,
       state.rollRad,
     );
-    state.pitchRad += (prePose.targetPitch + pumpPitchBob - state.pitchRad) * Math.min(1, clampedDt * 14);
+    // Visual pitch: stalling weights the tail pad slightly lifting the nose ~6° into the stall!
+    const stallPitchLift = state.stallBlend * 0.11;
+    state.pitchRad += (prePose.targetPitch + pumpPitchBob + stallPitchLift - state.pitchRad) * Math.min(1, clampedDt * 14);
     const ridePose = computeBoardFloatPose(
       state.x,
       state.z,
@@ -912,11 +929,12 @@ export function stepSurferPhysics(
     state.y = ridePose.y;
     state.speedMs = Math.hypot(state.vx, state.vz);
 
-    // Spray rooster-tail: deep bottom turns throw a massive continuous glassy fan off the rail!
+    // Spray rooster-tail: deep bottom turns & hand-drag barrel stalls throw rich glassy spray!
     state.sprayIntensity = clamp(
       (state.speedMs - 2.2) / 6.0 +
         Math.abs(state.railLean) * 0.42 +
         state.bottomTurnDepth * 0.55 +
+        state.stallBlend * 0.48 +
         state.pumpPulse * 0.45 +
         state.snapPulse * 0.8,
       0.08,
@@ -929,9 +947,12 @@ export function stepSurferPhysics(
     state.maxRideSpeedMs = Math.max(state.maxRideSpeedMs, state.speedMs);
 
     const pocketBonus = wave.breaking > 0.18 && wave.breaking < 0.92 && wave.faceSlopeDeg > 11 ? 2.2 : 1.0;
-    const inTube = swell.barrelMode !== false && wave.curl > 0.34 && sDist > 0.3 && sDist < 5.5 && onFrontWall;
-    if (inTube) state.rideBarrelSec += clampedDt;
-    const barrelBonus = inTube ? 2.8 : 1.0;
+    const inTube = swell.barrelMode !== false && wave.curl > 0.36 && sDist > 0.25 && sDist < 5.6 && onFrontWall;
+    const handsFreeTube = inTube && !isStalling && state.stallBlend < 0.25;
+    state.inBarrel = inTube;
+    // Only hands-free barrel riding (no hand-drag stall!) earns Barrel Time & Barrel Bonus points!
+    if (handsFreeTube) state.rideBarrelSec += clampedDt;
+    const barrelBonus = handsFreeTube ? 2.8 : 1.0;
     // Sync live rideScore directly with the exact 1,000-pts-per-judge-point formula!
     const liveEval = evaluateWaveScore({
       rideDistanceM: state.rideDistanceM,
@@ -959,41 +980,42 @@ export function stepSurferPhysics(
       state.banner = "DEEP BOTTOM TURN — LOADING RAIL POWER!";
     } else if (state.pumpPulse > 0.45) {
       state.banner = "PUMPING DOWN THE LINE!";
-    } else if (barrelBonus > 1.5) {
-      state.banner = "IN THE BARREL!";
+    } else if (handsFreeTube) {
+      state.banner = "IN THE BARREL! (2.8× HANDS-FREE BONUS)";
+    } else if (inTube && isStalling) {
+      state.banner = "✋ HAND-DRAG IN TUBE — RELEASE SPACE FOR BARREL BONUS!";
+    } else if (isStalling) {
+      state.banner = "✋ STALLING FOR THE BARREL — LET IT COVER YOU!";
     } else if (pocketBonus > 1.5) {
       state.banner = "CARVING THE POCKET";
     } else if (wave.faceSlopeDeg < minShoulderSlopeDeg) {
-      state.banner = "SOFT SHOULDER — CUT BACK TO POCKET OR PUMP [SPACE]!";
+      state.banner = "SOFT SHOULDER — CARVE ←/→ TO PUMP BACK TO POCKET!";
     } else {
       state.banner = "RIDING THE SHOULDER";
     }
 
     // ── Ride End Conditions (True Surfing Physics + Fair Makeable Barrel Lip Collision!) ──
-    // 1) Barrel Mode Lip Hit: fair 0.35s exposure window so you can drop in, tuck deep inside
-    //    the hollow cavern, and race out the exit—only getting knocked off if you linger under
-    //    the heavy falling lip guillotine or climb behind the crest!
-    const barrelActive = swell.barrelMode !== false && wave.curl >= 0.52;
-    const surferHeadY = state.y + 0.85 - state.bottomTurnDepth * 0.22;
+    // 1) Barrel Mode Front Crashing Lip Collision vs Open Tube End:
+    //    - Entering & exiting through the OPEN END of the tube along the concave inner wall is 100% safe!
+    //    - Punching through the FRONT CRASHING LIP WALL (barrelLipHitZone, evaluated at exact crown curl)
+    //      knocks you right off at ANY speed!
+    const barrelActive = swell.barrelMode !== false && wave.curl >= 0.55;
     const inHeavyLipHazard =
-      barrelActive &&
-      state.rideTimeSec > 1.1 &&
-      (wave.barrelLipHitZone ||
-        (wave.barrelLipHeightM !== null &&
-          sDist > 1.2 &&
-          surferHeadY > wave.barrelLipHeightM + 0.35));
+      swell.barrelMode !== false &&
+      state.rideTimeSec > 0.7 &&
+      wave.barrelLipHitZone;
 
     if (inHeavyLipHazard) {
       state.lipHitExposureSec += clampedDt;
     } else {
-      state.lipHitExposureSec = Math.max(0, state.lipHitExposureSec - clampedDt * 2.8);
+      state.lipHitExposureSec = Math.max(0, state.lipHitExposureSec - clampedDt * 4.0);
     }
 
-    const hitByFallingLip = state.lipHitExposureSec >= 0.35;
+    const hitByFallingLip = state.lipHitExposureSec >= 0.1;
     const suckedOverFalls =
       barrelActive &&
       state.rideTimeSec > 0.85 &&
-      sDist < -0.55;
+      sDist < -0.6;
 
     if (hitByFallingLip || suckedOverFalls) {
       const breakdown = evaluateWaveScore({
@@ -1016,6 +1038,7 @@ export function stepSurferPhysics(
       state.phase = "wipeout";
       state.recoveryTimer = 2.0;
       state.lipHitExposureSec = 0;
+      state.inBarrel = false;
       state.sprayIntensity = 1.0;
       state.banner = suckedOverFalls
         ? "PITCHED OVER THE FALLS!"
@@ -1095,12 +1118,16 @@ export function stepSurferPhysics(
       state.pumpBoostMeter = 0;
       state.maneuverTimer = 0;
       state.sprayIntensity = 0;
+      state.inBarrel = false;
+      state.stallBlend = 0;
     }
 
     return state;
   }
 
   // ── WAITING / PADDLING / POPUP_READY PHASES (360° FREE-OCEAN PADDLING!) ──
+  state.inBarrel = false;
+  state.stallBlend = 0;
   state.standBlend = Math.max(0, state.standBlend - clampedDt * 4.5);
 
   // Full 360° steering with ←/→ so you can paddle out to the lineup (+Z), along the reef (±X),
@@ -1200,7 +1227,7 @@ export function stepSurferPhysics(
     state.vx = rPopFwdX * dropBoost;
     state.vz = rPopFwdZ * dropBoost;
     state.banner = `POPPED UP! (${Math.round(state.takeoffAngleDeg)}° ANGLE)`;
-    state.feedbackNote = `Drop to the trough for a DEEP BOTTOM TURN, then climb to the lip and reverse ←/→ to SNAP!`;
+    state.feedbackNote = `Carve ←/→ to PUMP speed · Hold SPACE to STALL & pull into the barrel · Reverse ←/→ at the lip to SNAP!`;
     state.sprayIntensity = 0.75;
     return state;
   }

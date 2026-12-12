@@ -68,17 +68,17 @@ export function CompOverlays({
 }: CompOverlaysProps) {
   const applyPreset = (id: "point" | "barrel" | "aframe" | "crumbler") => {
     if (id === "point") {
-      setSwell((s) => ({ ...s, height: 2.3, period: 15, angleDeg: -14, preset: "tropical" }));
-      setBathy({ shape: "right-point", slope: 0.062, barDepth: 1.15, barFocus: 0.55 });
+      setSwell((s) => ({ ...s, height: 2.6, period: 15, angleDeg: 12, preset: "tropical", barrelMode: true }));
+      setBathy({ shape: "right-point", slope: 0.088, barDepth: 0.92, barFocus: 0.64 });
     } else if (id === "barrel") {
-      setSwell((s) => ({ ...s, height: 2.8, period: 16, angleDeg: 16, preset: "golden", barrelMode: true }));
-      setBathy({ shape: "left-reef", slope: 0.105, barDepth: 0.85, barFocus: 0.72 });
+      setSwell((s) => ({ ...s, height: 2.6, period: 15, angleDeg: -12, preset: "golden", barrelMode: true }));
+      setBathy({ shape: "left-reef", slope: 0.088, barDepth: 0.92, barFocus: 0.64 });
     } else if (id === "aframe") {
-      setSwell((s) => ({ ...s, height: 2.1, period: 13, angleDeg: 4, preset: "tropical" }));
-      setBathy({ shape: "a-frame", slope: 0.068, barDepth: 1.2, barFocus: 0.65 });
+      setSwell((s) => ({ ...s, height: 2.2, period: 13, angleDeg: 0, preset: "tropical", barrelMode: true }));
+      setBathy({ shape: "a-frame", slope: 0.078, barDepth: 1.05, barFocus: 0.62 });
     } else {
-      setSwell((s) => ({ ...s, height: 1.4, period: 10, angleDeg: -10, preset: "tropical" }));
-      setBathy({ shape: "right-point", slope: 0.034, barDepth: 1.8, barFocus: 0.45 });
+      setSwell((s) => ({ ...s, height: 1.5, period: 11, angleDeg: 10, preset: "tropical", barrelMode: false }));
+      setBathy({ shape: "right-point", slope: 0.036, barDepth: 1.75, barFocus: 0.45 });
     }
   };
 
@@ -158,14 +158,14 @@ export function CompOverlays({
                   className={`mini-pill ${bathy.shape === "right-point" && swell.height > 1.8 ? "active" : ""}`}
                   onClick={() => applyPreset("point")}
                 >
-                  Endless Pt
+                  Right Barrel
                 </button>
                 <button
                   type="button"
                   className={`mini-pill ${bathy.shape === "left-reef" ? "active" : ""}`}
                   onClick={() => applyPreset("barrel")}
                 >
-                  Hollow Left
+                  Left Barrel
                 </button>
                 <button
                   type="button"

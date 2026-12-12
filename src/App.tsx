@@ -53,18 +53,18 @@ class WebGPUErrorBoundary extends React.Component<
 }
 
 const DEFAULT_SWELL: SwellConfig = {
-  height: 2.3,
+  height: 2.6,
   period: 15,
-  angleDeg: -12,
+  angleDeg: 12,
   preset: "tropical",
   barrelMode: true,
 };
 
 const DEFAULT_BATHY: BathymetryConfig = {
   shape: "right-point",
-  slope: 0.062,
-  barDepth: 1.15,
-  barFocus: 0.55,
+  slope: 0.088,
+  barDepth: 0.92,
+  barFocus: 0.64,
 };
 
 const DEFAULT_BOARD: BoardConfig = {
@@ -159,6 +159,8 @@ export function App() {
     s.maneuverTimer = 0;
     s.sprayIntensity = 0;
     s.activePaddleSec = 0;
+    s.inBarrel = false;
+    s.stallBlend = 0;
     s.banner = "WAVE LAUNCHED — PADDLE INTO POSITION!";
     s.feedbackNote =
       "Paddle freely anywhere (←/→ steer 360° · ↑ cruise · SPACE stroke/burst) · Meet the wave & pop up!";
