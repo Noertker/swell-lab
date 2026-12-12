@@ -39,8 +39,10 @@ export function getBathymetryDepth(
   // Deeper open channel away from the reef ridge so shoulders stay wide open (ZERO closeouts!)
   const baseDepth = distFromShore * (0.068 + slope * 0.52);
 
-  const barHalfWidthX = 68 - barFocus * 22;
-  const barHalfWidthZ = clamp(18 - slope * 50, 7, 19);
+  const barHalfWidthX = 76 - barFocus * 18;
+  // Broad, ultra-smooth sandbar/reef transition so wave height & face slope glide seamlessly
+  // from inside the barrel all the way out onto the open shoulder with ZERO kink or step!
+  const barHalfWidthZ = clamp(28 - slope * 38, 18, 30);
 
   let zBar = 4;
   let ridgeInfluence = 0;
@@ -49,18 +51,18 @@ export function getBathymetryDepth(
     // Crisp ~36-40° V-peak peeling makeably both left and right with open glassy shoulders!
     zBar = 24 - Math.abs(x) * (0.58 + barFocus * 0.24);
     const dx = x / (barHalfWidthX * 1.9);
-    const dz = (z - zBar) / (barHalfWidthZ * 1.1);
+    const dz = (z - zBar) / (barHalfWidthZ * 1.25);
     ridgeInfluence = Math.exp(-(dx * dx * 0.32 + dz * dz));
   } else if (shape === "right-point") {
-    // ~38-42° diagonal point reef: outer peak at (-100, +32) peeling slowly & makeably right!
+    // ~38-42° diagonal point reef: outer peak at (-100, +32) peeling smoothly right!
     zBar = 32 - (x + 100) * (0.6 + barFocus * 0.26);
-    const dz = (z - zBar) / (barHalfWidthZ * 1.15);
+    const dz = (z - zBar) / (barHalfWidthZ * 1.3);
     const xMask = smoothstep(185, 110, x) * smoothstep(-165, -108, x);
     ridgeInfluence = Math.exp(-(dz * dz)) * (0.2 + 0.8 * xMask);
   } else if (shape === "left-reef") {
-    // Mirror ~38-42° diagonal reef: outer peak at (+100, +32) peeling slowly & makeably left!
+    // Mirror ~38-42° diagonal reef: outer peak at (+100, +32) peeling smoothly left!
     zBar = 32 + (x - 100) * (0.6 + barFocus * 0.26);
-    const dz = (z - zBar) / (barHalfWidthZ * 1.15);
+    const dz = (z - zBar) / (barHalfWidthZ * 1.3);
     const xMask = smoothstep(-185, -110, x) * smoothstep(165, 108, x);
     ridgeInfluence = Math.exp(-(dz * dz)) * (0.2 + 0.8 * xMask);
   } else {
@@ -211,26 +213,22 @@ export function sampleWaveField(
   const dirX = Math.sin(angleRad);
   const dirZ = -Math.cos(angleRad); // wave travels toward -Z
 
-  // Depth-dependent refraction bend: shallow water slows the crest, wrapping the wave
-  // organically around the sandbar / point-break reef!
+  // Clean, continuous crest line (near-zero local refraction kink so barrel & shoulder flow as ONE smooth wall!)
   const depthRatio = clamp(depth / 8.0, 0.14, 1.0);
   const cFactor = Math.sqrt(depthRatio);
-  const refractLagM = (1.0 - cFactor) * (7.5 + bathy.barFocus * 4.5);
+  const refractLagM = (1.0 - cFactor) * 0.35;
 
   // Reference crest anchor along swell travel axis
   const waveAnchorTravel = -hero.heroWaveZ * Math.cos(angleRad);
   const pointTravel = x * dirX + z * dirZ;
 
-  // Signed distance `s` (meters) from the local refracted wave crest:
-  //   s = 0  -> exact peak of the crest
-  //   s > 0  -> FRONT FACE (shoreward of crest — the surfable wall & front trough!)
-  //   s < 0  -> BACK SLOPE (seaward behind crest — slopes gently to calm ocean)
+  // Signed distance `s` (meters) from the local wave crest
   const s = pointTravel - (waveAnchorTravel - refractLagM);
 
-  // Local shoaling height: wave jacks up tall and STAYS UP cleanly over the sandbar/reef!
-  const periodFactor = 1.0 + clamp((swell.period - 8) * 0.032, -0.06, 0.4);
-  const shoalAmp = clamp(Math.pow(7.2 / Math.max(0.65, depth), 0.27), 0.9, 1.72);
-  let H = swell.height * 1.08 * shoalAmp * periodFactor;
+  // Smooth, gradual shoaling height (no sharp cliff step between reef pocket and open shoulder!)
+  const periodFactor = 1.0 + clamp((swell.period - 8) * 0.028, -0.06, 0.34);
+  const shoalAmp = clamp(Math.pow(6.8 / Math.max(0.75, depth), 0.16), 0.94, 1.36);
+  let H = swell.height * 1.14 * shoalAmp * periodFactor;
 
   // Shoaling steepness progression (used for clean steep glassy wall shaping — no crumbling collapse!)
   const breakRatio = H / Math.max(0.5, depth);
@@ -253,22 +251,19 @@ export function sampleWaveField(
     barrelFade *
     coastFade;
 
-  // ── Surfable Inner-Wall Profile (matches the lower/concave riding branch of the C-barrel!) ──
-  // When curl > 0, the overhanging roof (s0 ∈ [0.6, 1.9]) pitches OVER the surfer's head while
-  // the surfer rides cleanly on the monotone concave inner wall & front trough underneath!
-  const frontScale = kin.frontWidthM * (1.06 - 0.34 * steepGain);
+  // ── Smooth Continuous Wave Wall (ZERO kink or pulled-back step between barrel and open shoulder!) ──
+  const frontScale = kin.frontWidthM * (1.0 - 0.14 * steepGain);
   const backScale = kin.backWidthM * 1.08;
-  const troughAmp = 0.2 * (0.5 + 0.5 * steepGain);
+  const troughAmp = 0.18 * (0.5 + 0.5 * steepGain);
 
-  // Monotone horizontal shift for the concave inner bowl (matches SurfOcean.tsx 1-to-1, NEVER folds!)
+  // Flush monotone forward lean (ZERO backward scoop kink so barrel inner wall flows seamlessly into shoulder!)
   const evalSurfableShift = (sv: number) => {
     const sb = smoothstep(-5.2, 5.2, sv);
     const ws = backScale + (frontScale - backScale) * sb;
     const ub = sv / ws;
     const cb = Math.exp(-ub * ub * 1.38);
-    const arch = Math.exp(-Math.pow((sv - 0.15) / (frontScale * 0.42), 2));
-    const scoop = Math.exp(-Math.pow((sv - frontScale * 0.46) / (frontScale * 0.36), 2));
-    return frontScale * (0.08 * cb + 0.12 * steepGain * arch - 0.24 * curl * scoop);
+    const arch = Math.exp(-Math.pow((sv - 0.15) / (frontScale * 0.45), 2));
+    return frontScale * (0.08 * cb + 0.1 * steepGain * arch);
   };
 
   const evalSurfableHeight = (sv: number) => {
@@ -364,15 +359,15 @@ export function sampleWaveField(
     const cosSafe = Math.max(0.5, Math.cos(angleRad));
     const wz0 = hero.heroWaveZ + (x * dirX) / cosSafe;
     const d0 = getBathymetryDepth(x, wz0, bathy);
-    const lag1 = (1 - Math.sqrt(clamp(d0 / 8, 0.14, 1))) * (7.5 + bathy.barFocus * 4.5);
+    const lag1 = (1 - Math.sqrt(clamp(d0 / 8, 0.14, 1))) * 0.35;
     const wz1 = hero.heroWaveZ + (x * dirX + lag1 + 0.35) / cosSafe;
     const d1 = getBathymetryDepth(x, wz1, bathy);
-    const lag2 = (1 - Math.sqrt(clamp(d1 / 8, 0.14, 1))) * (7.5 + bathy.barFocus * 4.5);
+    const lag2 = (1 - Math.sqrt(clamp(d1 / 8, 0.14, 1))) * 0.35;
     const wzCrown = hero.heroWaveZ + (x * dirX + lag2 + 0.35) / cosSafe;
 
     const dCrown = getBathymetryDepth(x, wzCrown, bathy);
-    const shoalCrown = clamp(Math.pow(7.2 / Math.max(0.65, dCrown), 0.27), 0.9, 1.72);
-    const rawHCrown = swell.height * 1.08 * shoalCrown * periodFactor;
+    const shoalCrown = clamp(Math.pow(6.8 / Math.max(0.75, dCrown), 0.16), 0.94, 1.36);
+    const rawHCrown = swell.height * 1.14 * shoalCrown * periodFactor;
     const breakCrown = smoothstep(0.65, 1.45, rawHCrown / Math.max(0.5, dCrown));
     const innerCrown = smoothstep(-110, -82, wzCrown);
     const HCrown = rawHCrown * (0.18 + 0.82 * innerCrown) * coastFade;
@@ -384,11 +379,11 @@ export function sampleWaveField(
       coastFade;
 
     if (curlCrown >= 0.65) {
-      const fScaleCrown = kin.frontWidthM * (1.06 - 0.34 * steepCrown);
+      const fScaleCrown = kin.frontWidthM * (1.0 - 0.14 * steepCrown);
       const throwDist = curlCrown * (fScaleCrown * 0.68 + HCrown * 0.34);
       // Travel distance of surfer ahead of the crown anchor (positive = shoreward in front of crown)
       const crownTravel = x * dirX + wzCrown * dirZ;
-      const crownShift = fScaleCrown * (0.08 + 0.12 * steepCrown);
+      const crownShift = fScaleCrown * (0.08 + 0.1 * steepCrown);
       const sRel = pointTravel - (crownTravel + crownShift);
 
       if (throwDist > 1.8 && sRel >= throwDist * 0.84 && sRel <= throwDist * 1.08) {
@@ -445,7 +440,7 @@ export function getNextApproachingWaveInfo(
   const dirZ = -Math.cos(angleRad);
   const depthRatio = clamp(depth / 8.0, 0.14, 1.0);
   const cFactor = Math.sqrt(depthRatio);
-  const refractLagM = (1.0 - cFactor) * (7.5 + bathy.barFocus * 4.5);
+  const refractLagM = (1.0 - cFactor) * 0.35;
 
   const waveAnchorTravel = -hero.heroWaveZ * Math.cos(angleRad);
   const pointTravel = x * dirX + z * dirZ;
