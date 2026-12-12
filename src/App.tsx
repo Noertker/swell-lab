@@ -112,11 +112,21 @@ export function App() {
     wave: WaveScoreBreakdown;
   } | null>(null);
   const processedWaveIdRef = useRef<number>(0);
-  // Competition Mode 30s Pop-Up Window Clock
+  // Competition Mode 30s Pop-Up Window Clock & Turn Lifecycle Refs
   const COMP_POPUP_WINDOW_SEC = 30;
   const [compPopUpTimeLeft, setCompPopUpTimeLeft] = useState<number>(COMP_POPUP_WINDOW_SEC);
   const hasPoppedUpThisTurnRef = useRef<boolean>(false);
-  const timeExpiredHandledRef = useRef<boolean>(false);
+  const turnEndedRef = useRef<boolean>(false);
+  const wipeoutSummaryTimerRef = useRef<number | null>(null);
+
+  const clearWipeoutSummaryTimer = useCallback(() => {
+    if (wipeoutSummaryTimerRef.current !== null) {
+      window.clearTimeout(wipeoutSummaryTimerRef.current);
+      wipeoutSummaryTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearWipeoutSummaryTimer(), [clearWipeoutSummaryTimer]);
 
   // Start immediately with a fresh Hero Wave rolling in ~26m behind the surfer!
   const simTimeRef = useRef(getWaveLaunchTime(DEFAULT_BATHY, DEFAULT_SWELL));
@@ -196,6 +206,7 @@ export function App() {
   }, [playerCount, playerNames]);
 
   const handleStartComp = useCallback(() => {
+    clearWipeoutSummaryTimer();
     const roster = buildFreshRoster();
     setGameMode("comp");
     setPlayers(roster);
@@ -203,26 +214,32 @@ export function App() {
     setCurrentRound(1);
     setLastWaveResult(null);
     processedWaveIdRef.current = simStateRef.current.lastCompletedWaveId;
+    hasPoppedUpThisTurnRef.current = false;
+    turnEndedRef.current = false;
+    setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
     handleResetLineup();
     setCompScreen("ready");
-  }, [buildFreshRoster, handleResetLineup]);
+  }, [buildFreshRoster, clearWipeoutSummaryTimer, handleResetLineup]);
 
   const handleStartFreeSurf = useCallback(() => {
+    clearWipeoutSummaryTimer();
     setGameMode("free");
     setCompScreen("playing");
     handleResetLineup();
-  }, [handleResetLineup]);
+  }, [clearWipeoutSummaryTimer, handleResetLineup]);
 
   const handleDropInReady = useCallback(() => {
+    clearWipeoutSummaryTimer();
     processedWaveIdRef.current = simStateRef.current.lastCompletedWaveId;
     hasPoppedUpThisTurnRef.current = false;
-    timeExpiredHandledRef.current = false;
+    turnEndedRef.current = false;
     setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
     handleResetLineup();
     setCompScreen("playing");
-  }, [handleResetLineup]);
+  }, [clearWipeoutSummaryTimer, handleResetLineup]);
 
   const handleAdvanceFromSummary = useCallback(() => {
+    clearWipeoutSummaryTimer();
     // Check if every player has completed all 5 waves
     const allDone = players.length > 0 && players.every((p) => p.waves.length >= WAVES_PER_PLAYER);
     if (allDone) {
@@ -233,23 +250,31 @@ export function App() {
     const nextRound = nextPlayerIdx === 0 ? currentRound + 1 : currentRound;
     setCurrentPlayerIdx(nextPlayerIdx);
     setCurrentRound(nextRound);
+    hasPoppedUpThisTurnRef.current = false;
+    turnEndedRef.current = false;
+    setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
     handleResetLineup();
     setCompScreen("ready");
-  }, [players, currentPlayerIdx, currentRound, handleResetLineup]);
+  }, [clearWipeoutSummaryTimer, players, currentPlayerIdx, currentRound, handleResetLineup]);
 
   const handleRematch = useCallback(() => {
+    clearWipeoutSummaryTimer();
     setPlayers((prev) => prev.map((p) => ({ ...p, waves: [] })));
     setCurrentPlayerIdx(0);
     setCurrentRound(1);
     setLastWaveResult(null);
     processedWaveIdRef.current = simStateRef.current.lastCompletedWaveId;
+    hasPoppedUpThisTurnRef.current = false;
+    turnEndedRef.current = false;
+    setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
     handleResetLineup();
     setCompScreen("ready");
-  }, [handleResetLineup]);
+  }, [clearWipeoutSummaryTimer, handleResetLineup]);
 
   const handleOpenMenu = useCallback(() => {
+    clearWipeoutSummaryTimer();
     setCompScreen("menu");
-  }, []);
+  }, [clearWipeoutSummaryTimer]);
 
   // Track when player pops up on their wave in Comp Mode (stops the 30s pop-up clock!)
   useEffect(() => {
@@ -259,11 +284,11 @@ export function App() {
   }, [gameMode, compScreen, hudState.phase]);
 
   // Competition Mode 30-second Pop-Up Countdown Timer:
-  // Players get 30s to catch & pop up on their wave; if 30s expires without popping up, their turn ends!
+  // Players get 30s to catch & pop up on their wave; pauses once riding or turn ended!
   useEffect(() => {
     if (gameMode !== "comp" || compScreen !== "playing") return;
     const interval = window.setInterval(() => {
-      if (hasPoppedUpThisTurnRef.current) return;
+      if (hasPoppedUpThisTurnRef.current || turnEndedRef.current) return;
       setCompPopUpTimeLeft((prev) => Math.max(0, Number((prev - 0.1).toFixed(1))));
     }, 100);
     return () => window.clearInterval(interval);
@@ -275,15 +300,15 @@ export function App() {
       gameMode !== "comp" ||
       compScreen !== "playing" ||
       hasPoppedUpThisTurnRef.current ||
-      compPopUpTimeLeft > 0 ||
-      timeExpiredHandledRef.current
+      turnEndedRef.current ||
+      compPopUpTimeLeft > 0
     ) {
       return;
     }
     const activePlayer = players[currentPlayerIdx];
     if (!activePlayer) return;
 
-    timeExpiredHandledRef.current = true;
+    turnEndedRef.current = true;
     const expiredWave: WaveScoreBreakdown = {
       waveNumber: activePlayer.waves.length + 1,
       judgeScore: 0.0,
@@ -320,10 +345,12 @@ export function App() {
   // Capture completed waves & takeoff wipeouts during active 5-Wave Comp Mode
   useEffect(() => {
     if (gameMode !== "comp" || compScreen !== "playing") return;
+    if (turnEndedRef.current) return;
     if (hudState.lastCompletedWaveId <= processedWaveIdRef.current) return;
     const completed = hudState.lastCompletedWave;
     if (!completed) return;
 
+    turnEndedRef.current = true;
     processedWaveIdRef.current = hudState.lastCompletedWaveId;
     const activePlayer = players[currentPlayerIdx];
     if (!activePlayer) return;
@@ -342,14 +369,25 @@ export function App() {
       wave: scoredWave,
     });
     // On wipeout, let the crash & board-tumble animation play visibly for ~1.1s before showing the score card!
+    // Stored in a dedicated ref (NOT returned from useEffect cleanup!) so updating `players` never cancels it!
     if (scoredWave.endReason === "wipeout") {
-      const timer = window.setTimeout(() => {
+      clearWipeoutSummaryTimer();
+      wipeoutSummaryTimerRef.current = window.setTimeout(() => {
+        wipeoutSummaryTimerRef.current = null;
         setCompScreen("wave_summary");
       }, 1150);
-      return () => window.clearTimeout(timer);
+      return;
     }
     setCompScreen("wave_summary");
-  }, [gameMode, compScreen, hudState.lastCompletedWaveId, hudState.lastCompletedWave, players, currentPlayerIdx]);
+  }, [
+    gameMode,
+    compScreen,
+    hudState.lastCompletedWaveId,
+    hudState.lastCompletedWave,
+    players,
+    currentPlayerIdx,
+    clearWipeoutSummaryTimer,
+  ]);
 
   // Reposition cleanly when user switches bathymetry shape (e.g., A-Frame -> Right Point)
   const prevShapeRef = useRef(bathy.shape);
