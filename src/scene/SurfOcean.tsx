@@ -639,11 +639,11 @@ export function SurfOcean({ swell, bathy, simTimeRef, simStateRef }: SurfOceanPr
       const vClamped = clamp(vNode, float(0.0), float(1.0));
       const vSafe = max(float(0.0001), vClamped);
 
-      // Wide, makeable Pipeline O-ring barrel arch!
-      // Projects cleanly over a roomy hollow cavern and drops vertically into the front trough!
-      const throwDist = c.mul(base.frontScale.mul(0.68).add(base.H.mul(0.34)));
+      // Wide, roomy Pipeline O-ring barrel arch!
+      // Projects cleanly past the bottom-turn line over a spacious hollow cavern and drops into the front trough!
+      const throwDist = c.mul(base.frontScale.mul(0.78).add(base.H.mul(0.38)));
       const fwd = throwDist.mul(sin(vClamped.mul(Math.PI * 0.55)));
-      const crownArch = c.mul(base.H).mul(0.12).mul(
+      const crownArch = c.mul(base.H).mul(0.14).mul(
         sin(min(float(1.0), vClamped.mul(1.45)).mul(Math.PI)),
       );
       const fall = c.mul(base.height.add(base.H.mul(0.18))).mul(pow(vSafe, float(2.45)));

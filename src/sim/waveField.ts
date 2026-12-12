@@ -166,9 +166,9 @@ export function getHeroWaveKinematics(swell: SwellConfig) {
   // Half-width of the solitary wave packet (front face tight & steep, back slope wider)
   const frontWidthM = clamp(4.6 + swell.period * 0.24, 6.0, 9.5);
   const backWidthM = clamp(9.5 + swell.period * 0.52, 12.5, 20.0);
-  // Start well offshore at z = +115m -> march all the way to beach z = -114m (~229m total run!)
+  // Start well offshore at z = +124m -> march all the way to beach z = -114m (~238m total run!)
   // Gives plenty of open ocean to paddle out, position, and meet incoming swells anywhere!
-  const startZ = 115;
+  const startZ = 124;
   const endZ = -114;
   const cycleDist = startZ - endZ;
   const cycleSec = cycleDist / speedMs;
@@ -350,49 +350,62 @@ export function sampleWaveField(
   const foam = 0;
 
   // Exact Parabolic Barrel Front Crashing Lip Wall vs Open Tube End (mirrors SurfOcean.tsx evalCurtainPoint 1-to-1!):
-  // Evaluates curl & throwDist at the EXACT refracted crest `zCrown(x)` that launches the falling lip,
-  // so the front crashing curtain collision matches the visual waterfall splashdown to the centimeter
-  // while the open tube end (curlCrown < 0.65) and inner concave pocket stay 100% open to enter & exit!
+  // Evaluates curl & throwDist at the EXACT refracted crest `(xCrown, wzCrown)` that launches the falling lip:
+  //  - Open barrel mouth (`curlCrown < 0.90`, where the pitching lip is still airborne above the shoulder)
+  //    stays 100% OPEN so you can stall, enter, and exit along ANY face line without false lip hits!
+  //  - Inside the hollow tube (`sRel < throwDist * 0.96`, where the arching roof sits 1.8–4.0m overhead!)
+  //    stays 100% SAFE & records `barrelLipHeightM` so tube riding is tracked accurately at every swell height.
+  //  - ONLY the true vertical crashing front waterfall curtain (`curlCrown >= 0.90`, `sRel ∈ [0.96, 1.07] * throwDist`)
+  //    triggers `barrelLipHitZone`, knocking off riders or paddlers who punch into the crashing lip wall!
   let barrelLipHeightM: number | null = null;
   let barrelLipHitZone = false;
   if (barrelActive > 0) {
     const cosSafe = Math.max(0.5, Math.cos(angleRad));
-    const wz0 = hero.heroWaveZ + (x * dirX) / cosSafe;
-    const d0 = getBathymetryDepth(x, wz0, bathy);
+    // Trace back along swell direction `(dirX, dirZ)` to the exact crown X that threw the curtain overhead
+    const approxAhead = Math.max(0, s - 0.8);
+    const xCrown = x - dirX * approxAhead;
+    const wz0 = hero.heroWaveZ + (xCrown * dirX) / cosSafe;
+    const d0 = getBathymetryDepth(xCrown, wz0, bathy);
     const lag1 = (1 - Math.sqrt(clamp(d0 / 8, 0.14, 1))) * 0.35;
-    const wz1 = hero.heroWaveZ + (x * dirX + lag1 + 0.35) / cosSafe;
-    const d1 = getBathymetryDepth(x, wz1, bathy);
+    const wz1 = hero.heroWaveZ + (xCrown * dirX + lag1 + 0.35) / cosSafe;
+    const d1 = getBathymetryDepth(xCrown, wz1, bathy);
     const lag2 = (1 - Math.sqrt(clamp(d1 / 8, 0.14, 1))) * 0.35;
-    const wzCrown = hero.heroWaveZ + (x * dirX + lag2 + 0.35) / cosSafe;
+    const wzCrown = hero.heroWaveZ + (xCrown * dirX + lag2 + 0.35) / cosSafe;
 
-    const dCrown = getBathymetryDepth(x, wzCrown, bathy);
+    const dCrown = getBathymetryDepth(xCrown, wzCrown, bathy);
     const shoalCrown = clamp(Math.pow(6.8 / Math.max(0.75, dCrown), 0.16), 0.94, 1.36);
     const rawHCrown = swell.height * 1.14 * shoalCrown * periodFactor;
     const breakCrown = smoothstep(0.65, 1.45, rawHCrown / Math.max(0.5, dCrown));
     const innerCrown = smoothstep(-110, -82, wzCrown);
-    const HCrown = rawHCrown * (0.18 + 0.82 * innerCrown) * coastFade;
+    const coastCrown = 1 - smoothstep(185, 320, Math.abs(xCrown));
+    const HCrown = rawHCrown * (0.18 + 0.82 * innerCrown) * coastCrown;
     const steepCrown = smoothstep(0.1, 0.9, breakCrown) * (0.35 + 0.65 * hollowness);
     const curlCrown =
       smoothstep(0.24, 0.86, breakCrown) *
       (0.18 + 0.82 * hollowness) *
       smoothstep(-98, -64, wzCrown) *
-      coastFade;
+      coastCrown;
 
-    if (curlCrown >= 0.65) {
+    if (curlCrown >= 0.55) {
       const fScaleCrown = kin.frontWidthM * (1.0 - 0.14 * steepCrown);
-      const throwDist = curlCrown * (fScaleCrown * 0.68 + HCrown * 0.34);
+      const throwDist = curlCrown * (fScaleCrown * 0.78 + HCrown * 0.38);
       // Travel distance of surfer ahead of the crown anchor (positive = shoreward in front of crown)
-      const crownTravel = x * dirX + wzCrown * dirZ;
+      const crownTravel = xCrown * dirX + wzCrown * dirZ;
       const crownShift = fScaleCrown * (0.08 + 0.1 * steepCrown);
       const sRel = pointTravel - (crownTravel + crownShift);
 
-      if (throwDist > 1.8 && sRel >= throwDist * 0.84 && sRel <= throwDist * 1.08) {
+      if (throwDist > 1.8 && sRel >= 0.35 && sRel <= throwDist * 1.07) {
         const u = clamp(sRel / throwDist, 0, 1);
         const v = clamp(Math.asin(u) / (Math.PI * 0.55), 0, 1);
-        const crownArch = curlCrown * HCrown * 0.12 * Math.sin(Math.min(1, v * 1.45) * Math.PI);
+        const crownArch = curlCrown * HCrown * 0.14 * Math.sin(Math.min(1, v * 1.45) * Math.PI);
         const fall = curlCrown * (HCrown + HCrown * 0.18) * Math.pow(Math.max(0.0001, v), 2.45);
         barrelLipHeightM = HCrown + crownArch - fall;
-        barrelLipHitZone = true;
+
+        // Only the fully-pitched vertical front waterfall wall (`curlCrown >= 0.90`, `sRel ∈ [0.96, 1.07] * throwDist`)
+        // knocks the surfer off — NEVER the open arching mouth or the roomy pocket under the high barrel ceiling!
+        if (curlCrown >= 0.9 && sRel >= throwDist * 0.96 && sRel <= throwDist * 1.07) {
+          barrelLipHitZone = true;
+        }
       }
     }
   }

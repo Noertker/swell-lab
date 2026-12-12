@@ -223,14 +223,15 @@ export function calculatePaddleMetrics(
 }
 
 /**
- * Computes the ideal lineup waiting spot (x, z) right near the sandbar peak
- * for the selected bathymetry shape so waves always roll cleanly to the surfer.
+ * Computes the ideal outer-peak lineup waiting spot (x, z) right where the incoming
+ * swell jacks up and peaks — just BEFORE it pitches into a barrel — so you can paddle in
+ * cleanly and drop right under the start of the barrel!
  */
 export function getLineupSpawn(bathy: BathymetryConfig): { x: number; z: number } {
-  if (bathy.shape === "right-point") return { x: -102, z: 32 };
-  if (bathy.shape === "left-reef") return { x: 102, z: 32 };
-  if (bathy.shape === "a-frame") return { x: 0, z: 24 };
-  return { x: 0, z: 16 };
+  if (bathy.shape === "right-point") return { x: -100, z: 41 };
+  if (bathy.shape === "left-reef") return { x: 100, z: 41 };
+  if (bathy.shape === "a-frame") return { x: 0, z: 34 };
+  return { x: 0, z: 18 };
 }
 
 /**
@@ -947,7 +948,15 @@ export function stepSurferPhysics(
     state.maxRideSpeedMs = Math.max(state.maxRideSpeedMs, state.speedMs);
 
     const pocketBonus = wave.breaking > 0.18 && wave.breaking < 0.92 && wave.faceSlopeDeg > 11 ? 2.2 : 1.0;
-    const inTube = swell.barrelMode !== false && wave.curl > 0.36 && sDist > 0.25 && sDist < 5.6 && onFrontWall;
+    // Truly inside the barrel when underneath the pitched arching roof (`barrelLipHeightM !== null`)
+    // and clear of the crashing front waterfall wall!
+    const inTube =
+      swell.barrelMode !== false &&
+      onFrontWall &&
+      !wave.barrelLipHitZone &&
+      wave.barrelLipHeightM !== null &&
+      sDist > 0.25 &&
+      sDist < 7.4;
     const handsFreeTube = inTube && !isStalling && state.stallBlend < 0.25;
     state.inBarrel = inTube;
     // Only hands-free barrel riding (no hand-drag stall!) earns Barrel Time & Barrel Bonus points!
@@ -1011,7 +1020,7 @@ export function stepSurferPhysics(
       state.lipHitExposureSec = Math.max(0, state.lipHitExposureSec - clampedDt * 4.0);
     }
 
-    const hitByFallingLip = state.lipHitExposureSec >= 0.1;
+    const hitByFallingLip = state.lipHitExposureSec >= 0.06;
     // Coming up through the top roof of the barrel ALWAYS crashes/pitches you over the falls!
     const suckedOverFalls =
       barrelActive &&
@@ -1298,7 +1307,14 @@ export function stepSurferPhysics(
   }
 
   // ── Difficulty-Scaled Required Catch Speed & Wave-Face Assist ─────────
-  const onFrontFace = wave.frontFaceFactor > -0.05 && wave.crestFactor > -0.55;
+  // Only engage full wave-face planing lift once the real rising wall (`s0 <= 6.2m`, not flat trough 9m ahead!)
+  // reaches the surfer so you catch the steep pocket right under the lip instead of out in the flats!
+  const sDistPaddle = wave.signedDistFromCrest;
+  const onFrontFace =
+    wave.frontFaceFactor > 0.06 &&
+    wave.crestFactor > -0.45 &&
+    sDistPaddle >= -0.45 &&
+    sDistPaddle <= 6.4;
   const slopeDownX = wave.nx * G;
   const slopeDownZ = wave.nz * G;
   const slopeAlongBoard = Math.max(0, slopeDownX * pFwdX + slopeDownZ * pFwdZ);
@@ -1483,8 +1499,9 @@ export function stepSurferPhysics(
     waveAlignDot >= minAlign &&
     wave.faceSlopeDeg >= minSlope &&
     sDistNow >= -0.35 &&
-    wave.frontFaceFactor > 0.01 &&
-    wave.crestFactor > -0.52 &&
+    sDistNow <= 6.2 &&
+    wave.frontFaceFactor > 0.06 &&
+    wave.crestFactor > -0.45 &&
     state.z < 110 &&
     state.z > -90;
 
