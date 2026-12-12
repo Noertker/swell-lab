@@ -217,6 +217,14 @@ export function Sharks({
         bodySubmerge = 0.04; // high in the water so kids clearly see the surfboard in its mouth!
         pitchRad = Math.sin(e * 6) * 0.08;
       }
+    } else if (s.phase === "wipeout") {
+      // Surfer just fell! Immediately charge straight at the splashing surfer to chomp their board!
+      targetX = s.x;
+      targetZ = s.z;
+      const distGap = Math.hypot(targetX - hunterPos.current.x, targetZ - hunterPos.current.z);
+      swimSpeed = Math.max(36, distGap * 4.5);
+      bodySubmerge = 0.04; // dorsal fin & head skimming high as it charges in!
+      pitchRad = 0.14;
     } else if (s.phase === "riding" && s.sharkThreat > 0.02) {
       // Stalk straight up behind the surfer's tail as they straight-line without turning!
       const fwdX = Math.sin(s.headingRad);

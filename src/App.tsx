@@ -437,7 +437,7 @@ export function App() {
           wipeoutSummaryTimerRef.current = null;
           setCompScreen("wave_summary");
         },
-        scoredWave.endReason === "shark" ? 1850 : 1150,
+        scoredWave.endReason === "shark" ? 1850 : 2100,
       );
       return;
     }

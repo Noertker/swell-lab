@@ -542,6 +542,19 @@ export function stepSurferPhysics(
   // ── Recovery states: Wipeout / Missed / Shark Board Theft ─────────────
   if (state.phase === "wipeout" || state.phase === "missed") {
     state.recoveryTimer -= clampedDt;
+    if (state.phase === "wipeout" && !state.boardStolen) {
+      // Falling splashes attract the shark immediately — it rushes in and chomps your board ~0.55s into any wipeout!
+      state.sharkThreat = 1;
+      if (state.recoveryTimer <= 1.85) {
+        state.boardStolen = true;
+        state.sharkStealElapsed = 0;
+        state.sharkStealX = state.x;
+        state.sharkStealZ = state.z;
+        state.sharkStealHeading = state.headingRad;
+        state.sprayIntensity = 1.0;
+        state.banner = "🦈 WIPEOUT — SHARK GOT YOUR BOARD!!";
+      }
+    }
     if (state.boardStolen) {
       state.sharkStealElapsed += clampedDt;
     }
@@ -1191,7 +1204,8 @@ export function stepSurferPhysics(
           state.bestScore = Math.max(state.bestScore, breakdown.totalPoints);
 
           state.phase = "wipeout";
-          state.recoveryTimer = 2.0;
+          state.recoveryTimer = 2.4;
+          state.sharkThreat = 1;
           state.inBarrel = false;
           state.stallBlend = 0;
           state.revertSpinRad = 0;
@@ -1447,7 +1461,8 @@ export function stepSurferPhysics(
       state.bestScore = Math.max(state.bestScore, breakdown.totalPoints);
 
       state.phase = "wipeout";
-      state.recoveryTimer = 2.0;
+      state.recoveryTimer = 2.4;
+      state.sharkThreat = 1;
       state.lipHitExposureSec = 0;
       state.inBarrel = false;
       state.stallBlend = 0;
@@ -1661,7 +1676,8 @@ export function stepSurferPhysics(
       });
       state.lastCompletedWaveId += 1;
       state.phase = "wipeout";
-      state.recoveryTimer = 2.0;
+      state.recoveryTimer = 2.4;
+      state.sharkThreat = 1;
       state.banner = "PEARLED! NOSE DIVE";
       state.feedbackNote = `Steep ${wave.faceSlopeDeg.toFixed(0)}° drop exceeded your board's ${metrics.pearlToleranceDeg.toFixed(0)}° straight-drop rocker limit (angle ${takeoffAngleAbs.toFixed(0)}°). Angle 25°–45° with ←/→ or add rocker!`;
       state.sprayIntensity = 1.0;
@@ -1971,7 +1987,8 @@ export function stepSurferPhysics(
         state.lastCompletedWaveId += 1;
       }
       state.phase = "wipeout";
-      state.recoveryTimer = 2.0;
+      state.recoveryTimer = 2.4;
+      state.sharkThreat = 1;
       state.lipHitExposureSec = 0;
       state.catchProgress = 0;
       state.isBursting = false;
