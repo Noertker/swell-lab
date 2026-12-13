@@ -40,12 +40,12 @@ export function getBathymetryDepth(
   // Deeper open channel away from the reef ridge so shoulders stay wide open (ZERO closeouts!)
   const baseDepth = distFromShore * (0.068 + slope * 0.52);
 
-  const barHalfWidthX = (76 - barFocus * 18) * (proRealism ? 0.78 : 1.0);
+  const barHalfWidthX = (76 - barFocus * 18) * (proRealism ? 0.86 : 1.0);
   // Broad, ultra-smooth sandbar/reef transition so wave height & face slope glide seamlessly
-  // from inside the barrel all the way out onto the open shoulder with ZERO kink or step!
-  // In Pro Mode, tighten the reef contour so the shoulder ahead of the barrel drops off realistically!
+  // from inside the barrel all the way out onto the open shoulder with ZERO kink or dome!
+  // In Pro Mode, tighten the reef contour gently so the shoulder drops off naturally!
   const barHalfWidthZ =
-    clamp(28 - slope * 38, 18, 30) * (proRealism ? 0.68 : 1.0);
+    clamp(28 - slope * 38, 18, 30) * (proRealism ? 0.8 : 1.0);
 
   let zBar = 4;
   let ridgeInfluence = 0;
@@ -247,9 +247,12 @@ export function sampleWaveField(
   const activeWaveZ = -(travelPhase + nearestIdx * kin.waveSpacingM) / cosSafe;
   const halfSpace = kin.waveSpacingM * 0.5;
 
-  // Smooth, gradual shoaling height (no sharp cliff step between reef pocket and open shoulder!)
+  // Smooth, gradual shoaling height (ease shoaling jack-up on 15–30ft XXL swells so peaks stay broad & sweeping!)
   const periodFactor = 1.0 + clamp((swell.period - 8) * 0.028, -0.06, 0.34);
-  const shoalAmp = clamp(Math.pow(6.8 / Math.max(0.75, depth), 0.16), 0.94, 1.36);
+  const bigSwellNorm = smoothstep(3.0, 9.2, swell.height);
+  const shoalExp = 0.16 - bigSwellNorm * 0.07;
+  const shoalMax = 1.36 - bigSwellNorm * 0.18;
+  const shoalAmp = clamp(Math.pow(6.8 / Math.max(0.75, depth), shoalExp), 0.94, shoalMax);
   let H = swell.height * 1.14 * shoalAmp * periodFactor;
 
   // Shoaling steepness progression (used for clean steep glassy wall shaping — no crumbling collapse!)
@@ -258,12 +261,13 @@ export function sampleWaveField(
 
   // Smooth fade at the dry sandy shoreline AND gradual deep-ocean build-up so distant offshore
   // set waves start as gentle low rolling swells and build smoothly as they approach the reef!
-  // In Pro Mode, shoulders further out in deeper water soften realistically so only the tight
-  // pocket/shoulder right ahead of the barrel stays steep and catchable!
+  // In Pro Mode, shoulders further out in deeper water soften smoothly via wider face slope &
+  // proportional height taper (eased on XXL swells so 30ft peaks never look like an isolated dome!).
   const innerDecay = smoothstep(-110, -82, z);
   const deepBuild = 0.22 + 0.78 * (1 - smoothstep(42, 220, z));
-  const proShoulderSoft = proRealism ? smoothstep(2.9, 6.8, depth) : 0;
-  const proHeightMult = 1.0 - proShoulderSoft * 0.44;
+  const proShoulderSoft = proRealism ? smoothstep(2.4, 9.6, depth) : 0;
+  const proDropAmp = 0.34 - bigSwellNorm * 0.19;
+  const proHeightMult = 1.0 - proShoulderSoft * proDropAmp;
   H = H * (0.18 + 0.82 * innerDecay) * deepBuild * proHeightMult;
 
   // Steepness & Hollow Barrel curl progression (matches SurfOcean.tsx 1-to-1!)
@@ -281,7 +285,7 @@ export function sampleWaveField(
 
   // ── Smooth Continuous Wave Wall (ZERO kink or pulled-back step between barrel and open shoulder!) ──
   // In Pro Mode, deeper shoulders widen smoothly so their face slope rolls off into a soft swell!
-  const frontScale = kin.frontWidthM * (1.0 - 0.14 * steepGain) * (1.0 + proShoulderSoft * 0.45);
+  const frontScale = kin.frontWidthM * (1.0 - 0.14 * steepGain) * (1.0 + proShoulderSoft * 0.52);
   const backScale = kin.backWidthM * 1.08;
   const troughAmp = 0.18 * (0.5 + 0.5 * steepGain);
 
@@ -404,18 +408,18 @@ export function sampleWaveField(
     const wzCrown = activeWaveZ + (xCrown * dirX + lag2 + 0.35) / cosSafe;
 
     const dCrown = getBathymetryDepth(xCrown, wzCrown, bathy, proRealism);
-    const shoalCrown = clamp(Math.pow(6.8 / Math.max(0.75, dCrown), 0.16), 0.94, 1.36);
+    const shoalCrown = clamp(Math.pow(6.8 / Math.max(0.75, dCrown), shoalExp), 0.94, shoalMax);
     const rawHCrown = swell.height * 1.14 * shoalCrown * periodFactor;
     const breakCrown = smoothstep(0.65, 1.45, rawHCrown / Math.max(0.5, dCrown));
     const innerCrown = smoothstep(-110, -82, wzCrown);
     const deepBuildCrown = 0.22 + 0.78 * (1 - smoothstep(42, 220, wzCrown));
-    const proSoftCrown = proRealism ? smoothstep(2.9, 6.8, dCrown) : 0;
+    const proSoftCrown = proRealism ? smoothstep(2.4, 9.6, dCrown) : 0;
     const coastCrown = 1 - smoothstep(185, 320, Math.abs(xCrown));
     const HCrown =
       rawHCrown *
       (0.18 + 0.82 * innerCrown) *
       deepBuildCrown *
-      (1.0 - proSoftCrown * 0.44) *
+      (1.0 - proSoftCrown * proDropAmp) *
       coastCrown;
     const steepCrown = smoothstep(0.1, 0.9, breakCrown) * (0.35 + 0.65 * hollowness);
     const curlCrown =
@@ -435,7 +439,10 @@ export function sampleWaveField(
       if (throwDist > 1.8 && sRel >= 0.35 && sRel <= throwDist * 1.07) {
         const u = clamp(sRel / throwDist, 0, 1);
         const v = clamp(Math.asin(u) / (Math.PI * 0.55), 0, 1);
-        const crownArch = curlCrown * HCrown * 0.14 * Math.sin(Math.min(1, v * 1.45) * Math.PI);
+        const crownArch =
+          curlCrown *
+          (Math.min(HCrown, 5.5) * 0.11 + HCrown * 0.025) *
+          Math.sin(Math.min(1, v * 1.45) * Math.PI);
         const fall = curlCrown * (HCrown + HCrown * 0.18) * Math.pow(Math.max(0.0001, v), 2.45);
         barrelLipHeightM = HCrown + crownArch - fall;
 

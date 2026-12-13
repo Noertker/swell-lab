@@ -499,7 +499,11 @@ function SceneBridge() {
           />
 
           {/* Bathymetry Sandbar Seabed & Golden Beach */}
-          <SeabedAndBeach bathy={props.bathy} showBathyGrid={props.showBathyGrid} />
+          <SeabedAndBeach
+            bathy={props.bathy}
+            swellHeight={props.swell.height}
+            showBathyGrid={props.showBathyGrid}
+          />
 
           {/* Unified WebGPU Ocean + Real Sky PMREM IBL + GGX Sun Glitter + Barrel Curtain */}
           <SurfOcean

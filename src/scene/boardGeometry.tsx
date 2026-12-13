@@ -18,15 +18,16 @@ function clamp(v: number, lo: number, hi: number): number {
  * Uses continuous superellipse curves from the wide point to the nose & tail — ZERO kinks or pinched tips!
  */
 function evalBoardHalfWidth(t: number, cfg: ResolvedBoardConfig, maxHalfWidth: number): number {
-  const tWide = 0.5;
+  // Real big-wave guns carry their wide point forward of center (~54.5%) for paddle foam
+  // under the chest and a long, continuous sweeping tail rail — zero midpoint hip/kink!
+  const tWide = cfg.shape === "gun" ? 0.545 : cfg.tailStyle === "pin" ? 0.525 : 0.505;
 
   if (t >= tWide) {
-    // Smooth superellipse nose: continuous tangent at wide point, scaling dramatically
-    // from a razor-sharp pulled-in shortboard/gun tip (30%) to a broad classic noserider (98%)!
+    // Smooth C² superellipse nose (p >= 1.95 guarantees zero tangent/curvature kink at wide point!)
     const u = clamp((t - tWide) / (1 - tWide), 0, 1);
     const noseFull = clamp((cfg.noseWidth - 0.3) / 0.68, 0, 1);
-    const pNose = 1.28 + noseFull * 1.92; // 1.28 (pointy needle) -> 3.20 (broad rounded nose)
-    const qNose = 1.05 - noseFull * 0.67; // 1.05 (pulled-in) -> 0.38 (full noserider)
+    const pNose = 1.95 + noseFull * 1.15; // 1.95 (sleek curved gun beak) -> 3.10 (broad noserider)
+    const qNose = 0.96 - noseFull * 0.58; // 0.96 (pulled-in gun/shortboard) -> 0.38 (full noserider)
     const profile = Math.pow(Math.max(0, 1 - Math.pow(u, pNose)), qNose);
     return maxHalfWidth * profile;
   }
@@ -36,9 +37,9 @@ function evalBoardHalfWidth(t: number, cfg: ResolvedBoardConfig, maxHalfWidth: n
   const tailFull = clamp((cfg.tailWidth - 0.28) / 0.62, 0, 1);
 
   if (cfg.tailStyle === "pin") {
-    // Sleek narrow gun-style tapered needle point (unmistakably pulled-in at any tailWidth!)
-    const pTail = 1.08 + tailFull * 0.36;
-    const qTail = 1.36 - tailFull * 0.28;
+    // Smooth continuous teardrop big-wave gun pin tail (p >= 1.92 eliminates midpoint hip!)
+    const pTail = 1.92 + tailFull * 0.48;
+    const qTail = 1.18 - tailFull * 0.36;
     const profile = Math.pow(Math.max(0, 1 - Math.pow(v, pTail)), qTail);
     return maxHalfWidth * profile;
   }
@@ -301,11 +302,11 @@ function buildTractionPadGeometry(board: BoardConfig): BufferGeometry {
   const maxHalfWidth = cfg.widthIn * 0.0254 * 0.5 * 1.16;
 
   const padLen = Math.min(0.35, lengthM * 0.165);
-  const tRear = cfg.tailStyle === "swallow" ? 0.135 : cfg.tailStyle === "pin" ? 0.105 : 0.075;
+  const tRear = cfg.tailStyle === "swallow" ? 0.135 : cfg.tailStyle === "pin" ? 0.135 : 0.075;
   const tFront = Math.min(0.42, tRear + padLen / lengthM);
 
-  const wRear = Math.max(0.06, evalBoardHalfWidth(tRear, cfg, maxHalfWidth) * 0.72);
-  const wFront = Math.max(0.095, evalBoardHalfWidth(tFront, cfg, maxHalfWidth) * 0.78);
+  const wRear = Math.max(0.032, evalBoardHalfWidth(tRear, cfg, maxHalfWidth) * 0.7);
+  const wFront = Math.max(0.06, evalBoardHalfWidth(tFront, cfg, maxHalfWidth) * 0.74);
 
   const shape = new Shape();
   // Shape X = board X, Shape Y = board -Z (so front is +padLen/2, rear is -padLen/2 after rotateX(-PI/2))

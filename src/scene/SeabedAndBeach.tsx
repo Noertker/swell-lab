@@ -5,6 +5,7 @@ import { getBathymetryDepth } from "../sim/waveField";
 
 interface SeabedAndBeachProps {
   bathy: BathymetryConfig;
+  swellHeight?: number;
   showBathyGrid: boolean;
 }
 
@@ -12,7 +13,13 @@ interface SeabedAndBeachProps {
  * Renders the sculpted sandy seabed matching getBathymetryDepth(x, z) +
  * dry golden beach shoreline at z < -66 + optional Bathymetry X-Ray contour wireframe!
  */
-export function SeabedAndBeach({ bathy, showBathyGrid }: SeabedAndBeachProps) {
+export function SeabedAndBeach({
+  bathy,
+  swellHeight = 2.4,
+  showBathyGrid,
+}: SeabedAndBeachProps) {
+  // Lower submerged reef slightly on 15–30ft XXL swells so deep wave troughs never expose dry sandbar patches
+  const bigTroughDrop = Math.max(0, swellHeight - 3.0) * 0.45;
   const { seabedGeom, wireGeom } = useMemo(() => {
     const geom = new PlaneGeometry(460, 320, 128, 108);
     geom.rotateX(-Math.PI / 2);
@@ -33,7 +40,8 @@ export function SeabedAndBeach({ bathy, showBathyGrid }: SeabedAndBeachProps) {
         y = 0.08 + beachDist * 0.085 + Math.max(0, beachDist - 12) * 0.04 + dune * Math.min(1, beachDist / 25);
       } else {
         const d = getBathymetryDepth(x, z, bathy);
-        y = -d;
+        const dropFade = Math.max(0, Math.min(1, (z + 110) / 14));
+        y = -d - bigTroughDrop * dropFade;
       }
       pos.setY(i, y);
 
@@ -69,7 +77,7 @@ export function SeabedAndBeach({ bathy, showBathyGrid }: SeabedAndBeachProps) {
     }
 
     return { seabedGeom: geom, wireGeom: wGeom };
-  }, [bathy]);
+  }, [bathy, bigTroughDrop]);
 
   useEffect(() => {
     return () => {

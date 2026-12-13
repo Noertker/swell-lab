@@ -445,9 +445,9 @@ export function SurfOcean({
 
       const barHalfWidthX = float(76)
         .sub(u.barFocus.mul(18))
-        .mul(float(1.0).sub(u.proRealism.mul(0.22)));
+        .mul(float(1.0).sub(u.proRealism.mul(0.14)));
       const barHalfWidthZ = clamp(float(28).sub(u.bathySlope.mul(38)), float(18), float(30)).mul(
-        float(1.0).sub(u.proRealism.mul(0.32)),
+        float(1.0).sub(u.proRealism.mul(0.2)),
       );
 
       // 0: A-Frame
@@ -515,10 +515,13 @@ export function SurfOcean({
       const periodFactor = float(1.0).add(
         clamp(u.swellPeriod.sub(8).mul(0.028), float(-0.06), float(0.34)),
       );
+      const bigSwellNorm = smoothstep(float(3.0), float(9.2), u.swellHeight);
+      const shoalExp = float(0.16).sub(bigSwellNorm.mul(0.07));
+      const shoalMax = float(1.36).sub(bigSwellNorm.mul(0.18));
       const shoalAmp = clamp(
-        pow(float(6.8).div(max(float(0.75), depth)), float(0.16)),
+        pow(float(6.8).div(max(float(0.75), depth)), shoalExp),
         float(0.94),
-        float(1.36),
+        shoalMax,
       );
       const rawH = u.swellHeight.mul(1.14).mul(shoalAmp).mul(periodFactor);
 
@@ -530,8 +533,9 @@ export function SurfOcean({
       const deepBuild = float(0.22).add(
         float(0.78).mul(float(1.0).sub(smoothstep(float(42), float(220), zNode))),
       );
-      const proShoulderSoft = smoothstep(float(2.9), float(6.8), depth).mul(u.proRealism);
-      const proHeightMult = float(1.0).sub(proShoulderSoft.mul(0.44));
+      const proShoulderSoft = smoothstep(float(2.4), float(9.6), depth).mul(u.proRealism);
+      const proDropAmp = float(0.34).sub(bigSwellNorm.mul(0.19));
+      const proHeightMult = float(1.0).sub(proShoulderSoft.mul(proDropAmp));
       const coastFade = float(1).sub(smoothstep(float(185), float(320), abs(xNode)));
       const H = rawH
         .mul(float(0.18).add(innerDecay.mul(0.82)))
@@ -552,7 +556,7 @@ export function SurfOcean({
 
       const frontScale = u.frontWidth
         .mul(float(1.0).sub(steepGain.mul(0.14)))
-        .mul(float(1.0).add(proShoulderSoft.mul(0.45)));
+        .mul(float(1.0).add(proShoulderSoft.mul(0.52)));
       const backScale = u.backWidth.mul(1.08);
 
       const sideBlend = smoothstep(float(-5.2), float(5.2), s);
@@ -967,9 +971,9 @@ export function SurfOcean({
       // Wide, roomy Pipeline O-ring barrel arch!
       const throwDist = c.mul(base.frontScale.mul(0.78).add(base.H.mul(0.38)));
       const fwd = throwDist.mul(sin(vClamped.mul(Math.PI * 0.55)));
-      const crownArch = c.mul(base.H).mul(0.14).mul(
-        sin(min(float(1.0), vClamped.mul(1.45)).mul(Math.PI)),
-      );
+      const crownArch = c
+        .mul(min(base.H, float(5.5)).mul(0.11).add(base.H.mul(0.025)))
+        .mul(sin(min(float(1.0), vClamped.mul(1.45)).mul(Math.PI)));
       const fall = c.mul(base.height.add(base.H.mul(0.18))).mul(pow(vSafe, float(2.45)));
 
       // Tuck 22cm cleanly below ocean crown where curl is zero (open glassy shoulders)
