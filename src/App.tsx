@@ -166,6 +166,7 @@ export function App() {
     popupTriggerCount: 0,
     duckDiveTriggerCount: 0,
     airTriggerCount: 0,
+    dolphinTriggerCount: 0,
   });
 
   const prevShapeRef = useRef(bathy.shape);
@@ -228,6 +229,7 @@ export function App() {
       s.otterThreat = 0;
       s.otterStoleBoard = false;
       s.otterStealElapsed = 0;
+      s.pendingSeaLionCrash = false;
       s.wipeoutHoldDown = false;
       s.wipeoutDurationSec = 2.4;
       s.banner = "AT THE PEAK — PADDLE INTO POSITION!";
@@ -337,6 +339,11 @@ export function App() {
     hasPoppedUpThisTurnRef.current = false;
     turnEndedRef.current = false;
     setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
+    simStateRef.current.totalPointsEarned = 0;
+    simStateRef.current.lastCreditedRideScore = 0;
+    simStateRef.current.dolphinMilestonesEarned = 0;
+    simStateRef.current.dolphinCharges = 0;
+    simStateRef.current.dolphinShieldTimer = 0;
     handleResetLineup(firstBreak.bathy, firstBreak.swell);
     setCompScreen("ready");
   }, [buildFreshRoster, clearWipeoutSummaryTimer, handleResetLineup]);
@@ -415,6 +422,11 @@ export function App() {
     hasPoppedUpThisTurnRef.current = false;
     turnEndedRef.current = false;
     setCompPopUpTimeLeft(COMP_POPUP_WINDOW_SEC);
+    simStateRef.current.totalPointsEarned = 0;
+    simStateRef.current.lastCreditedRideScore = 0;
+    simStateRef.current.dolphinMilestonesEarned = 0;
+    simStateRef.current.dolphinCharges = 0;
+    simStateRef.current.dolphinShieldTimer = 0;
     handleResetLineup(firstBreak.bathy, firstBreak.swell);
     setCompScreen("ready");
   }, [clearWipeoutSummaryTimer, handleResetLineup]);
@@ -474,18 +486,21 @@ export function App() {
 
     turnEndedRef.current = true;
     const s = simStateRef.current;
-    // Trigger the live 3D shark lunge & board-theft getaway before showing the score card!
+    const dolphinProtected = s.dolphinShieldTimer > 0;
+    // Trigger the live 3D shark lunge & board-theft getaway unless guarded by your Dolphin Pod!
     s.phase = "wipeout";
     s.recoveryTimer = 2.6;
-    s.boardStolen = true;
-    s.sharkThreat = 1;
+    s.boardStolen = !dolphinProtected;
+    s.sharkThreat = dolphinProtected ? 0 : 1;
     s.sharkStealElapsed = 0;
     s.sharkStealX = s.x;
     s.sharkStealZ = s.z;
     s.sharkStealHeading = s.headingRad;
-    s.sprayIntensity = 1.0;
-    s.banner = "🦈 Time's Up!";
-    s.feedbackNote = "30s clock expired! A shark snatched your board and swam away with it!";
+    s.sprayIntensity = dolphinProtected ? 0.35 : 1.0;
+    s.banner = dolphinProtected ? "🐬 Time's Up!" : "🦈 Time's Up!";
+    s.feedbackNote = dolphinProtected
+      ? "30s clock expired, but your Dolphin Pod kept the shark away!"
+      : "30s clock expired! A shark snatched your board and swam away with it!";
 
     const expiredWave: WaveScoreBreakdown = {
       waveNumber: activePlayer.waves.length + 1,
@@ -635,6 +650,9 @@ export function App() {
       }
       if (code === "KeyD" && !e.repeat) {
         inp.duckDiveTriggerCount += 1;
+      }
+      if (code === "KeyP" && !e.repeat) {
+        inp.dolphinTriggerCount += 1;
       }
       if (code === "ArrowUp" || code === "KeyW") {
         if (!inp.up && simStateRef.current.phase === "popup_ready") {
@@ -793,6 +811,9 @@ export function App() {
           simTimeRef={simTimeRef}
           simStateRef={simStateRef}
           onResetLineup={() => handleResetLineup()}
+          onReleaseDolphins={() => {
+            inputRef.current.dolphinTriggerCount += 1;
+          }}
           onSelectSpotPreset={handleSelectSpotPreset}
           activeSpotId={activeSpotId}
           onOpenMenu={handleOpenMenu}

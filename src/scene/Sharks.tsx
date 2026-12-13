@@ -185,10 +185,12 @@ export function Sharks({
     }
 
     // ── 1) HUNTER SHARK AI (Patrol -> Stalk Straight-Liner / 30s Timer -> Steal Board!) ──
+    const dolphinProtected = s.dolphinShieldTimer > 0;
     const sharkHasBoard = s.boardStolen && !s.otterStoleBoard;
-    const activeThreat = s.otterStoleBoard
-      ? 0
-      : Math.max(s.sharkThreat, s.phase !== "riding" ? compUrgency : 0);
+    const activeThreat =
+      s.otterStoleBoard || dolphinProtected
+        ? 0
+        : Math.max(s.sharkThreat, s.phase !== "riding" ? compUrgency : 0);
     let targetX = s.x + Math.cos(t * 0.24) * 34;
     let targetZ = s.z + 28 + Math.sin(t * 0.24) * 18;
     let swimSpeed = 5.5;
@@ -197,7 +199,15 @@ export function Sharks({
     let wipeoutTailFreq: number | null = null;
     let wipeoutJawOpen: number | null = null;
 
-    if (sharkHasBoard) {
+    if (dolphinProtected && !sharkHasBoard) {
+      // Dolphins chase the shark far offshore — dorsal low & tail pumping away!
+      targetX = s.x + Math.cos(t * 0.35 + 1.2) * 52;
+      targetZ = Math.min(155, s.z + 48 + Math.sin(t * 0.35) * 14);
+      swimSpeed = 15.5;
+      bodySubmerge = 0.34;
+      wipeoutTailFreq = 9.5;
+      wipeoutJawOpen = 0.02;
+    } else if (sharkHasBoard) {
       // Lunge up at the steal point, clamp board in jaws, and swim triumphantly away offshore!
       const e = s.sharkStealElapsed;
       const escapeAngle = s.sharkStealHeading + Math.PI * 0.78;

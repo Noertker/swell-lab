@@ -794,6 +794,14 @@ export function createInitialSurferState(bathy: BathymetryConfig): SurferSimStat
     otterStealElapsed: 0,
     otterStealX: spawn.x,
     otterStealZ: spawn.z,
+    pendingSeaLionCrash: false,
+    totalPointsEarned: 0,
+    lastCreditedRideScore: 0,
+    dolphinMilestonesEarned: 0,
+    dolphinCharges: 0,
+    dolphinShieldTimer: 0,
+    dolphinShieldDuration: 22,
+    lastDolphinTriggerCount: 0,
     lastCompletedWaveId: 0,
     lastCompletedWave: null,
   };
@@ -911,6 +919,27 @@ function rollWipeoutSharkMode(): 0 | 1 | 2 {
   return 2;
 }
 
+const DOLPHIN_POINTS_STEP = 10000;
+const DOLPHIN_SHIELD_DURATION_SEC = 22.0;
+
+function creditDolphinPoints(state: SurferSimState, currentRideScore: number): void {
+  const rounded = Math.max(0, Math.round(currentRideScore));
+  const delta = rounded - state.lastCreditedRideScore;
+  if (delta <= 0) return;
+  state.lastCreditedRideScore = rounded;
+  state.totalPointsEarned += delta;
+  const milestones = Math.floor(state.totalPointsEarned / DOLPHIN_POINTS_STEP);
+  if (milestones > state.dolphinMilestonesEarned) {
+    const gained = milestones - state.dolphinMilestonesEarned;
+    state.dolphinMilestonesEarned = milestones;
+    state.dolphinCharges += gained;
+    if (state.maneuverTimer <= 0.35) {
+      state.maneuverBanner = "🐬 Dolphins Ready [P]";
+      state.maneuverTimer = 2.0;
+    }
+  }
+}
+
 /**
  * Advances the surfer simulation by `dt` seconds using 120 Hz semi-fixed sub-stepping
  * (clamping slow frames up to 0.10 s so 15–20 fps machines stay in real time with identical
@@ -983,10 +1012,40 @@ function stepSurferPhysicsSubstep(
   state.duckDiveCooldown = Math.max(0, state.duckDiveCooldown - clampedDt);
   const newAirTrigger = input.airTriggerCount > state.lastAirTriggerCount;
   state.lastAirTriggerCount = input.airTriggerCount;
+  const newDolphinTrigger = input.dolphinTriggerCount > state.lastDolphinTriggerCount;
+  state.lastDolphinTriggerCount = input.dolphinTriggerCount;
   state.airCooldown = Math.max(0, state.airCooldown - clampedDt);
   state.airBufferSec = Math.max(0, state.airBufferSec - clampedDt);
   if (newAirTrigger) {
     state.airBufferSec = 0.38;
+  }
+
+  // ── Earnable Dolphin Pod Shield ([P] key — earned every 10,000 pts!) ──
+  // Makes you completely invincible to sharks, sea lions, and board-stealing sea otters!
+  if (state.dolphinShieldTimer > 0) {
+    state.dolphinShieldTimer = Math.max(0, state.dolphinShieldTimer - clampedDt);
+  }
+  if (newDolphinTrigger && state.dolphinCharges > 0) {
+    state.dolphinCharges -= 1;
+    state.dolphinShieldTimer = DOLPHIN_SHIELD_DURATION_SEC;
+    state.dolphinShieldDuration = DOLPHIN_SHIELD_DURATION_SEC;
+    state.straightLineSec = 0;
+    state.sharkThreat = 0;
+    state.idleLineupSec = 0;
+    state.otterThreat = 0;
+    state.pendingSeaLionCrash = false;
+    state.maneuverBanner = "🐬 Dolphin Escort!";
+    state.maneuverTimer = 2.2;
+    state.feedbackNote =
+      "Dolphin pod released! Invincible to sharks, sea lions & otters for 22s!";
+  }
+  const dolphinProtected = state.dolphinShieldTimer > 0;
+  if (dolphinProtected) {
+    state.straightLineSec = 0;
+    state.sharkThreat = 0;
+    state.idleLineupSec = 0;
+    state.otterThreat = 0;
+    state.pendingSeaLionCrash = false;
   }
 
   // Sample exact periodic swell-train wave surface under surfer
@@ -1015,6 +1074,10 @@ function stepSurferPhysicsSubstep(
     state.spaceHoldSec += clampedDt;
   } else {
     state.spaceHoldSec = 0;
+  }
+
+  if (state.phase !== "riding") {
+    state.pendingSeaLionCrash = false;
   }
 
   // Decay stroke, pump, snap, active paddle & maneuver banner timers
@@ -1083,24 +1146,30 @@ function stepSurferPhysicsSubstep(
       state.straightLineSec = 0;
       // 3-tier suspenseful shark behavior even during Free Surf hold-downs:
       // Tier 0 circles wide, Tier 1 circles dangerously close & peels off, Tier 2 snatches board!
-      const sharkMode = state.wipeoutSharkMode ?? 0;
-      if (sharkMode === 2 && !state.boardStolen && elapsed >= 0.65) {
-        state.boardStolen = true;
-        state.sharkStealElapsed = 0;
-        state.sharkStealX = state.x;
-        state.sharkStealZ = state.z;
-        state.sharkStealHeading = state.headingRad;
-        state.sprayIntensity = 1.0;
+      // Disabled completely while the Dolphin Pod escort is protecting you!
+      if (dolphinProtected) {
+        state.wipeoutSharkMode = 0;
+        state.sharkThreat = 0;
+      } else {
+        const sharkMode = state.wipeoutSharkMode ?? 0;
+        if (sharkMode === 2 && !state.boardStolen && elapsed >= 0.65) {
+          state.boardStolen = true;
+          state.sharkStealElapsed = 0;
+          state.sharkStealX = state.x;
+          state.sharkStealZ = state.z;
+          state.sharkStealHeading = state.headingRad;
+          state.sprayIntensity = 1.0;
+        }
+        if (state.boardStolen) {
+          state.sharkStealElapsed += clampedDt;
+        }
+        state.sharkThreat =
+          sharkMode === 2
+            ? 1
+            : sharkMode === 1
+              ? 0.72 * (1 - surfaceBlend * 0.7)
+              : 0.25 * (1 - surfaceBlend * 0.6);
       }
-      if (state.boardStolen) {
-        state.sharkStealElapsed += clampedDt;
-      }
-      state.sharkThreat =
-        sharkMode === 2
-          ? 1
-          : sharkMode === 1
-            ? 0.72 * (1 - surfaceBlend * 0.7)
-            : 0.25 * (1 - surfaceBlend * 0.6);
       // Holding your breath underwater taxes stamina slightly, then recovers as you surface!
       if (heldUnder > 0.35) {
         state.stamina = Math.max(18, state.stamina - clampedDt * 9);
@@ -1136,6 +1205,9 @@ function stepSurferPhysicsSubstep(
       if (state.otterStoleBoard) {
         // Santa Cruz Sea Otter 841 climbed onto & stole your board! Keep shark calmly patrolling!
         state.otterStealElapsed += clampedDt;
+        state.sharkThreat = 0;
+      } else if (dolphinProtected) {
+        state.wipeoutSharkMode = 0;
         state.sharkThreat = 0;
       } else {
         // 3-tier suspenseful shark behavior on standard / Comp wipeouts:
@@ -2141,11 +2213,64 @@ function stepSurferPhysicsSubstep(
     });
     state.rideScore = liveEval.totalPoints;
     state.bestScore = Math.max(state.bestScore, liveEval.totalPoints);
+    creditDolphinPoints(state, state.rideScore);
+
+    // ── SEA LION COLLISION: Crashing into a Sea Lion Popping Up on the Wave! ──
+    if (state.pendingSeaLionCrash && !dolphinProtected) {
+      state.pendingSeaLionCrash = false;
+      const breakdown = evaluateWaveScore({
+        rideDistanceM: state.rideDistanceM,
+        rideTimeSec: state.rideTimeSec,
+        maxSpeedMs: state.maxRideSpeedMs,
+        bottomTurns: state.rideBottomTurns,
+        topSnaps: state.rideTopSnaps,
+        powerCombos: state.ridePowerCombos,
+        cutbacks: state.rideCutbacks,
+        floaters: state.rideFloaters,
+        airs: state.rideAirs,
+        pumps: state.ridePumps,
+        barrelTimeSec: state.rideBarrelSec,
+        barrelTakeoff: state.rideBarrelTakeoff,
+        endReason: "wipeout",
+        customHighlight: "🦭 Collided with a sea lion on the wave!",
+      });
+      state.lastCompletedWave = breakdown;
+      state.lastCompletedWaveId += 1;
+      state.bestScore = Math.max(state.bestScore, breakdown.totalPoints);
+
+      const sharkMode = rollWipeoutSharkMode();
+      state.phase = "wipeout";
+      state.wipeoutSharkMode = sharkMode;
+      state.boardStolen = false;
+      state.sharkThreat = sharkMode === 0 ? 0.25 : sharkMode === 1 ? 0.72 : 1;
+      state.lipHitExposureSec = 0;
+      state.inBarrel = false;
+      state.stallBlend = 0;
+      state.sprayIntensity = 1.0;
+
+      if (gameMode === "free") {
+        const holdDur = 2.2;
+        state.wipeoutHoldDown = true;
+        state.wipeoutDurationSec = holdDur;
+        state.recoveryTimer = holdDur;
+        state.vx = waveDirX * wave.phaseSpeed * 0.65;
+        state.vz = waveDirZ * wave.phaseSpeed * 0.65;
+      } else {
+        state.wipeoutHoldDown = false;
+        state.wipeoutDurationSec = 2.4;
+        state.recoveryTimer = 2.4;
+      }
+      state.banner = "🦭 Sea Lion!";
+      state.feedbackNote =
+        "Bumped into a sea lion popping up on the wave! Carve around or air over them!";
+      return state;
+    }
 
     // ── SHARK CHASE: Riding Straight Too Long Without Turning! ───────────
     // If you cruise straight without carving a turn (`|railLean| < 0.34`), a shark locks onto your tail
     // after 1.6s and lunges up to STEAL YOUR SURFBOARD at 4.2s! Carve a turn to shake it off!
     const activelyCarving =
+      dolphinProtected ||
       Math.abs(state.railLean) >= 0.34 ||
       state.snapPulse > 0.08 ||
       airborneNow ||
@@ -2593,6 +2718,8 @@ function stepSurferPhysicsSubstep(
     state.rideScore =
       Math.round((100 + wave.faceSlopeDeg * 6 + takeoffAngleAbs * 2) * diffMult) +
       (poppedInBarrel ? 2200 : 0);
+    state.lastCreditedRideScore = 0;
+    creditDolphinPoints(state, state.rideScore);
     state.maxRideSpeedMs = Math.max(state.speedMs, wave.phaseSpeed * 0.85);
 
     const rPopFwdX = Math.sin(state.headingRad);
@@ -3015,6 +3142,7 @@ function stepSurferPhysicsSubstep(
     // passive ocean orbital bobbing does NOT reset idle time — only active paddling/turning does!
     // Stay idle past ~12.5s and Otter 841 climbs right onto your surfboard and steals it!
     const isSittingStill =
+      !dolphinProtected &&
       (state.phase === "waiting" || state.phase === "paddling") &&
       state.activePaddleSec <= 0.02 &&
       !isDuckDiving &&

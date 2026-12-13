@@ -477,28 +477,27 @@ export function OceanWildlife({
     [dolphinGeoms],
   );
 
-  // ── 1) 2-Dolphin Pod Refs ──
+  // ── 1) 3-Dolphin Earnable Escort Pod Refs (Released with [P] every 10k pts!) ──
   const dol0Root = useRef<Group>(null);
   const dol0Fluke = useRef<Group>(null);
   const dol1Root = useRef<Group>(null);
   const dol1Fluke = useRef<Group>(null);
+  const dol2Root = useRef<Group>(null);
+  const dol2Fluke = useRef<Group>(null);
 
-  const dolphinState = useRef({
-    active: false,
-    mode: "surf" as "surf" | "porpoise",
-    elapsed: 0,
-    duration: 13,
-    nextVisitIn: 25 + Math.random() * 7, // first special visit ~25–32s in, then every ~48–75s
-    sideSign: 1,
-    anchorX: -90,
-    anchorZ: 30,
-  });
+  const dolphinPodPos = useRef([
+    { x: -90, z: 30, yaw: 0, initialized: false },
+    { x: -86, z: 32, yaw: 0, initialized: false },
+    { x: -94, z: 32, yaw: 0, initialized: false },
+  ]);
 
-  // ── 2) Curious Spy-Hopping Sea Lion Refs ──
+  // ── 2) Curious Spy-Hopping & Wave-Blocking Sea Lion Refs ──
   const slWipeRoot = useRef<Group>(null);
   const slWipeHead = useRef<Group>(null);
   const slAmbRoot = useRef<Group>(null);
   const slAmbHead = useRef<Group>(null);
+  const slWaveRoot = useRef<Group>(null);
+  const slWaveHead = useRef<Group>(null);
 
   const seaLionWipeState = useRef({
     prevPhase: "waiting",
@@ -516,6 +515,16 @@ export function OceanWildlife({
     nextVisitIn: 45 + Math.random() * 25, // ambient visits every ~65–100s
     x: -90,
     z: 36,
+  });
+
+  const seaLionWaveState = useRef({
+    active: false,
+    elapsed: 0,
+    duration: 5.2,
+    nextVisitIn: 3.5 + Math.random() * 3.0, // first wave-blocker pops up ~3.5–6.5s into riding, then every ~8–15s
+    x: -90,
+    z: 20,
+    targetFaceDist: 3.2,
   });
 
   // ── 3) Santa Cruz Otter 841 (Board-Stealer) + Distant Ambient Otter ──
@@ -546,121 +555,135 @@ export function OceanWildlife({
     const simT = simTimeRef.current;
     const s = simStateRef.current;
     const reefSide = bathy.shape === "left-reef" ? -1 : 1;
+    const dolphinProtected = s.dolphinShieldTimer > 0;
 
     // =========================================================================
-    // 1) 2-DOLPHIN POD (Special Wave-Surfing & Porpoising Visits Every ~48–75s)
+    // 1) EARNABLE 3-DOLPHIN ESCORT POD (Released via [P] every 10,000 pts!)
+    //    - Protects the surfer from sharks, sea lions & board-stealing otters!
+    //    - While riding: flanks & leads the surfer dynamically on the wave face
+    //    - While paddling/waiting: orbits tightly around the surfer as a guard pod
     // =========================================================================
-    const ds = dolphinState.current;
     const dolRigs = [
       { root: dol0Root.current, fluke: dol0Fluke.current, idx: 0 },
       { root: dol1Root.current, fluke: dol1Fluke.current, idx: 1 },
+      { root: dol2Root.current, fluke: dol2Fluke.current, idx: 2 },
     ];
 
-    if (!ds.active) {
-      ds.nextVisitIn -= dt;
-      if (ds.nextVisitIn <= 0) {
-        ds.active = true;
-        ds.elapsed = 0;
-        ds.duration = 11 + Math.random() * 4;
-        ds.mode = ds.mode === "surf" ? "porpoise" : "surf";
-        ds.sideSign = Math.random() < 0.5 ? reefSide : -reefSide;
-        ds.anchorX = s.x + ds.sideSign * (10 + Math.random() * 6);
-        ds.anchorZ = s.z + (ds.mode === "surf" ? 18 : 15);
-      } else {
-        for (const r of dolRigs) {
-          if (r.root) r.root.visible = false;
-        }
+    if (!dolphinProtected) {
+      for (const r of dolRigs) {
+        if (r.root) r.root.visible = false;
+        dolphinPodPos.current[r.idx].initialized = false;
       }
-    }
+    } else {
+      const shieldDur = Math.max(1, s.dolphinShieldDuration || 22);
+      const elapsed = Math.max(0, shieldDur - s.dolphinShieldTimer);
+      const popIn = clamp(elapsed / 0.85, 0, 1);
+      const diveOut = clamp(s.dolphinShieldTimer / 1.35, 0, 1);
+      const diveEnv = Math.min(popIn, diveOut);
+      const diveDepthOffset = (1 - diveEnv) * -3.6;
 
-    if (ds.active) {
-      ds.elapsed += dt;
-      const prog = ds.elapsed / ds.duration;
-      if (prog >= 1) {
-        ds.active = false;
-        ds.nextVisitIn = 48 + Math.random() * 27; // 48–75s between special pod visits
-        for (const r of dolRigs) {
-          if (r.root) r.root.visible = false;
-        }
-      } else {
-        const diveEnv =
-          prog < 0.1 ? prog / 0.1 : prog > 0.88 ? (1 - prog) / 0.12 : 1;
-        const diveDepthOffset = (1 - diveEnv) * -3.5;
+      const fwdX = Math.sin(s.headingRad);
+      const fwdZ = -Math.cos(s.headingRad);
+      const rightX = Math.cos(s.headingRad);
+      const rightZ = Math.sin(s.headingRad);
 
-        const swellRad = (swell.angleDeg * Math.PI) / 180;
-        const waveDirX = Math.sin(swellRad);
-        const waveDirZ = -Math.cos(swellRad);
-        const alongX = reefSide * Math.cos(swellRad);
-        const alongZ = reefSide * Math.sin(swellRad);
+      for (const r of dolRigs) {
+        if (!r.root) continue;
+        r.root.visible = true;
+        const dp = dolphinPodPos.current[r.idx];
+        const phaseOff = r.idx * 0.78;
 
-        for (const r of dolRigs) {
-          if (!r.root) continue;
-          r.root.visible = true;
-          const phaseOff = r.idx * 0.65;
-          const latSpread = (r.idx - 0.5) * 2.8;
-          const zSpread = r.idx === 0 ? -0.9 : 0.9;
+        let targetX = s.x;
+        let targetZ = s.z;
+        let desiredYaw = 0;
+        let leapY = 0;
+        let leapPitch = 0;
 
-          let dx = 0;
-          let dz = 0;
-          let yaw = 0;
-          let leapY = 0;
-          let leapPitch = 0;
+        if (s.phase === "riding") {
+          // Protective V-formation escort right alongside & ahead of the surfer on the wave face!
+          const fwdOffsets = [4.4, 0.8, 0.2];
+          const sideOffsets = [reefSide * 1.4, -3.1, 3.1];
+          const weave = Math.sin(t * 2.1 + phaseOff) * 0.55;
+          targetX =
+            s.x +
+            fwdX * fwdOffsets[r.idx] +
+            rightX * (sideOffsets[r.idx] + weave);
+          targetZ =
+            s.z +
+            fwdZ * fwdOffsets[r.idx] +
+            rightZ * (sideOffsets[r.idx] + weave);
 
-          if (ds.mode === "surf") {
-            const travelAlong = (ds.elapsed - ds.duration * 0.35) * 4.8;
-            const waveZ = s.heroWaveZ + 1.6 + zSpread;
-            dx = s.x + reefSide * (9.0 + r.idx * 2.6) + alongX * travelAlong * 0.55;
-            dz = waveZ + alongZ * travelAlong * 0.35 + latSpread * 0.35;
-            const fwdX = waveDirX * 0.72 + alongX * 0.68;
-            const fwdZ = waveDirZ * 0.72 + alongZ * 0.68;
-            yaw = Math.atan2(-fwdX, -fwdZ);
+          const velMag = Math.hypot(s.vx, s.vz);
+          const dirX = velMag > 1.2 ? s.vx / velMag : fwdX;
+          const dirZ = velMag > 1.2 ? s.vz / velMag : fwdZ;
+          desiredYaw = Math.atan2(-dirX, -dirZ);
 
-            const leapCycle = (ds.elapsed * 0.34 + phaseOff * 0.45) % 1;
-            if (leapCycle < 0.42) {
-              const u = leapCycle / 0.42;
-              leapY = Math.sin(u * Math.PI) * 1.15 - 0.12;
-              leapPitch = Math.cos(u * Math.PI) * 0.58;
-            } else {
-              leapY = -0.14 + Math.sin(t * 3.5 + phaseOff) * 0.08;
-              leapPitch = -0.1;
-            }
+          const leapCycle = (elapsed * 0.42 + phaseOff * 0.48) % 1;
+          if (leapCycle < 0.44) {
+            const u = leapCycle / 0.44;
+            leapY = Math.sin(u * Math.PI) * 1.22 - 0.1;
+            leapPitch = Math.cos(u * Math.PI) * 0.6;
           } else {
-            const cruiseX = ds.anchorX + ds.sideSign * -1 * (ds.elapsed - ds.duration * 0.45) * 4.4;
-            const cruiseZ = ds.anchorZ + Math.sin(ds.elapsed * 0.35) * 5.0 + latSpread;
-            dx = cruiseX + zSpread;
-            dz = cruiseZ;
-            const vx = ds.sideSign * -4.4;
-            const vz = Math.cos(ds.elapsed * 0.35) * 1.75;
-            yaw = Math.atan2(-vx, -vz);
-
-            const porp = (ds.elapsed * 0.48 + phaseOff * 0.35) % 1;
-            if (porp < 0.55) {
-              const u = porp / 0.55;
-              leapY = Math.sin(u * Math.PI) * 1.25 - 0.22;
-              leapPitch = Math.cos(u * Math.PI) * 0.68;
-            } else {
-              const u = (porp - 0.55) / 0.45;
-              leapY = -0.25 - Math.sin(u * Math.PI) * 0.55;
-              leapPitch = -Math.cos(u * Math.PI) * 0.22;
-            }
+            leapY = -0.1 + Math.sin(t * 3.8 + phaseOff) * 0.08;
+            leapPitch = -0.08;
           }
+        } else {
+          // Guard ring orbiting around the surfer in the lineup!
+          const ang = t * 1.15 + (r.idx * Math.PI * 2) / 3;
+          const radius = 5.0 + Math.sin(t * 1.4 + phaseOff) * 0.65;
+          targetX = s.x + Math.cos(ang) * radius;
+          targetZ = s.z + Math.sin(ang) * radius;
+          // Tangent velocity of CCW orbit
+          const tanX = -Math.sin(ang);
+          const tanZ = Math.cos(ang);
+          desiredYaw = Math.atan2(-tanX, -tanZ);
 
-          const w = sampleWaveField(dx, dz, simT, swell, bathy, waveClass, proRealism);
-          r.root.position.set(dx, w.height + leapY + diveDepthOffset, dz);
-          r.root.rotation.order = "YXZ";
-          r.root.rotation.y = yaw;
-          r.root.rotation.x = leapPitch;
-          r.root.rotation.z = Math.sin(t * 2.2 + phaseOff) * 0.1;
-
-          if (r.fluke) {
-            r.fluke.rotation.x = Math.sin(t * 9.5 + phaseOff * 2.0) * 0.44;
+          const porp = (elapsed * 0.52 + phaseOff * 0.42) % 1;
+          if (porp < 0.52) {
+            const u = porp / 0.52;
+            leapY = Math.sin(u * Math.PI) * 1.1 - 0.16;
+            leapPitch = Math.cos(u * Math.PI) * 0.56;
+          } else {
+            const u = (porp - 0.52) / 0.48;
+            leapY = -0.2 - Math.sin(u * Math.PI) * 0.42;
+            leapPitch = -Math.cos(u * Math.PI) * 0.2;
           }
+        }
+
+        if (!dp.initialized) {
+          dp.x = targetX;
+          dp.z = targetZ;
+          dp.yaw = desiredYaw;
+          dp.initialized = true;
+        } else {
+          const follow = 1 - Math.exp(-dt * 7.5);
+          dp.x += (targetX - dp.x) * follow;
+          dp.z += (targetZ - dp.z) * follow;
+          let dy = desiredYaw - dp.yaw;
+          while (dy > Math.PI) dy -= Math.PI * 2;
+          while (dy < -Math.PI) dy += Math.PI * 2;
+          dp.yaw += dy * Math.min(1, dt * 8.5);
+        }
+
+        const w = sampleWaveField(dp.x, dp.z, simT, swell, bathy, waveClass, proRealism);
+        r.root.position.set(dp.x, w.height + leapY + diveDepthOffset, dp.z);
+        r.root.rotation.order = "YXZ";
+        r.root.rotation.y = dp.yaw;
+        r.root.rotation.x = leapPitch;
+        r.root.rotation.z = Math.sin(t * 2.4 + phaseOff) * 0.12;
+
+        if (r.fluke) {
+          r.fluke.rotation.x = Math.sin(t * 10.2 + phaseOff * 2.0) * 0.44;
         }
       }
     }
 
     // =========================================================================
-    // 2) CURIOUS SPY-HOPPING SEA LIONS (~50% of Wipeouts + Rare Ambient Visits)
+    // 2) CURIOUS SPY-HOPPING & WAVE-BLOCKING SEA LIONS
+    //    - Wipeout spy-hop (~50% of wipeouts)
+    //    - Rare ambient lineup visits (~65–100s)
+    //    - Wave-blocker sea lion: pops up ahead on the wave face while riding
+    //      and gently drifts into your path — contact causes a wipeout crash!
     // =========================================================================
     const slw = seaLionWipeState.current;
     if (s.phase === "wipeout" && slw.prevPhase !== "wipeout") {
@@ -681,6 +704,7 @@ export function OceanWildlife({
       head: Group | null,
       st: { active: boolean; elapsed: number; duration: number; x: number; z: number },
       seed: number,
+      checkCollision: boolean,
     ) => {
       if (!root) return;
       if (!st.active) {
@@ -694,14 +718,14 @@ export function OceanWildlife({
         return;
       }
       root.visible = true;
-      const popIn = clamp(st.elapsed / 0.75, 0, 1);
-      const duckOut = clamp((st.duration - st.elapsed) / 0.85, 0, 1);
+      const popIn = clamp(st.elapsed / 0.65, 0, 1);
+      const duckOut = clamp((st.duration - st.elapsed) / 0.75, 0, 1);
       const rise = Math.min(popIn, duckOut);
       const smoothRise = rise * rise * (3 - 2 * rise);
 
       const w = sampleWaveField(st.x, st.z, simT, swell, bathy, waveClass, proRealism);
       const bob = Math.sin(t * 2.4 + seed) * 0.08;
-      root.position.set(st.x, w.height - 0.95 + smoothRise * 1.12 + bob, st.z);
+      root.position.set(st.x, w.height - 0.95 + smoothRise * 1.16 + bob, st.z);
 
       const toSurferX = s.x - st.x;
       const toSurferZ = s.z - st.z;
@@ -715,9 +739,30 @@ export function OceanWildlife({
         head.rotation.y = Math.sin(t * 1.2 + seed * 2) * 0.34;
         head.rotation.x = Math.sin(t * 1.4 + seed) * 0.12;
       }
+
+      // Direct contact while riding (unless airborne OR protected by Dolphin Pod!) causes a wipeout crash!
+      if (
+        checkCollision &&
+        !dolphinProtected &&
+        s.phase === "riding" &&
+        s.rideTimeSec > 0.35 &&
+        s.airHeightM < 0.55 &&
+        smoothRise > 0.35 &&
+        !s.pendingSeaLionCrash
+      ) {
+        const horizDist = Math.hypot(toSurferX, toSurferZ);
+        if (horizDist < 1.48) {
+          s.pendingSeaLionCrash = true;
+          // Playfully duck back under the surface right after the bump
+          st.elapsed = Math.max(st.elapsed, st.duration - 0.65);
+        }
+      } else if (dolphinProtected && Math.hypot(toSurferX, toSurferZ) < 10.5) {
+        // Sea lions respectfully duck away when your Dolphin Pod escorts you!
+        st.elapsed = Math.max(st.elapsed, st.duration - 0.65);
+      }
     };
 
-    updateSeaLion(slWipeRoot.current, slWipeHead.current, slw, 1.3);
+    updateSeaLion(slWipeRoot.current, slWipeHead.current, slw, 1.3, true);
 
     const sla = seaLionAmbState.current;
     if (!sla.active) {
@@ -732,7 +777,89 @@ export function OceanWildlife({
         sla.z = clamp(s.z + (Math.random() - 0.35) * 12, -88, 155);
       }
     }
-    updateSeaLion(slAmbRoot.current, slAmbHead.current, sla, 4.7);
+    updateSeaLion(slAmbRoot.current, slAmbHead.current, sla, 4.7, true);
+
+    // Wave-blocking Sea Lion: pops up directly ahead on the green wave face while riding
+    // and gently shifts toward your line so you have to carve around or air over it!
+    const slb = seaLionWaveState.current;
+    const swellRadSl = (swell.angleDeg * Math.PI) / 180;
+    const waveDirXSl = Math.sin(swellRadSl);
+    const waveDirZSl = -Math.cos(swellRadSl);
+    const alongXSl = Math.cos(swellRadSl);
+    const alongZSl = Math.sin(swellRadSl);
+
+    if (!slb.active) {
+      if (!dolphinProtected && s.phase === "riding" && s.rideTimeSec > 1.0 && s.speedMs > 2.0) {
+        slb.nextVisitIn -= dt;
+        if (slb.nextVisitIn <= 0) {
+          const surferWave = sampleWaveField(s.x, s.z, simT, swell, bathy, waveClass, proRealism);
+          const maxFaceReach = 10.5 + Math.max(0, swell.height - 3.5) * 1.4;
+          const maxFaceTarget = 5.4 + Math.max(0, swell.height - 3.5) * 0.65;
+          // Only pop up when the surfer is on an actual green wave face
+          if (surferWave.signedDistFromCrest > 0.6 && surferWave.signedDistFromCrest < maxFaceReach) {
+            const velMag = Math.hypot(s.vx, s.vz);
+            const dirX = velMag > 1.2 ? s.vx / velMag : Math.sin(s.headingRad);
+            const dirZ = velMag > 1.2 ? s.vz / velMag : -Math.cos(s.headingRad);
+            const lookAhead = 13.5 + Math.random() * 5.0; // ~1.6–2.4s sightline ahead on the wall
+            let spawnX = s.x + dirX * lookAhead;
+            let spawnZ = s.z + dirZ * lookAhead;
+
+            // Snap onto the front green face of the active wave at a natural riding height
+            const desiredFaceDist = clamp(
+              surferWave.signedDistFromCrest + (Math.random() - 0.5) * 1.8,
+              2.0,
+              maxFaceTarget,
+            );
+            const candWave = sampleWaveField(spawnX, spawnZ, simT, swell, bathy, waveClass, proRealism);
+            const faceDelta = desiredFaceDist - candWave.signedDistFromCrest;
+            spawnX = clamp(spawnX + waveDirXSl * faceDelta, -220, 220);
+            spawnZ = clamp(spawnZ + waveDirZSl * faceDelta, -88, 155);
+
+            slb.active = true;
+            slb.elapsed = 0;
+            slb.duration = 4.8 + Math.random() * 1.6;
+            slb.nextVisitIn = 8.5 + Math.random() * 6.5; // regular & fun without spamming
+            slb.x = spawnX;
+            slb.z = spawnZ;
+            slb.targetFaceDist = desiredFaceDist;
+          }
+        }
+      }
+    } else {
+      // Ride/drift along with the wave face & subtly shift into the surfer's path
+      const slWave = sampleWaveField(slb.x, slb.z, simT, swell, bathy, waveClass, proRealism);
+      const faceErr = slb.targetFaceDist - slWave.signedDistFromCrest;
+      const waveTrackSpeed = clamp(slWave.phaseSpeed * 0.92 + faceErr * 2.4, -3.5, 13.5);
+      slb.x += waveDirXSl * waveTrackSpeed * dt;
+      slb.z += waveDirZSl * waveTrackSpeed * dt;
+
+      // Gently nudge laterally along the wave face toward the surfer's approaching line
+      // while the surfer is still ahead (stops nudging once very close so dodging always feels fair!)
+      if (s.phase === "riding") {
+        const dxToS = s.x - slb.x;
+        const dzToS = s.z - slb.z;
+        const distToS = Math.hypot(dxToS, dzToS);
+        if (distToS > 2.6 && distToS < 20) {
+          // Project surfer's 0.7s lookahead onto the wave-face height axis (waveDir)
+          const predX = s.x + s.vx * 0.65;
+          const predZ = s.z + s.vz * 0.65;
+          const predWave = sampleWaveField(predX, predZ, simT, swell, bathy, waveClass, proRealism);
+          const desiredPredFace = clamp(predWave.signedDistFromCrest, 1.8, 5.8);
+          slb.targetFaceDist += clamp(desiredPredFace - slb.targetFaceDist, -1.7 * dt, 1.7 * dt);
+
+          // Subtle along-wall wiggle so it feels alive and playful
+          const alongProj = (predX - slb.x) * alongXSl + (predZ - slb.z) * alongZSl;
+          const alongStep = clamp(alongProj * 0.35, -1.35, 1.35) * dt;
+          slb.x += alongXSl * alongStep;
+          slb.z += alongZSl * alongStep;
+        }
+      }
+
+      slb.x = clamp(slb.x, -225, 225);
+      slb.z = clamp(slb.z, -92, 155);
+    }
+
+    updateSeaLion(slWaveRoot.current, slWaveHead.current, slb, 7.9, true);
 
     // =========================================================================
     // 3) SANTA CRUZ "OTTER 841" (Board-Stealer) + RARE DISTANT AMBIENT OTTER
@@ -865,13 +992,15 @@ export function OceanWildlife({
 
   return (
     <group>
-      {/* Sleek 2-Dolphin Bottlenose Pod */}
+      {/* Earnable 3-Dolphin Protective Escort Pod ([P]) */}
       <DolphinRig rootRef={dol0Root} flukeRef={dol0Fluke} geoms={dolphinGeoms} scale={1.12} />
-      <DolphinRig rootRef={dol1Root} flukeRef={dol1Fluke} geoms={dolphinGeoms} scale={0.98} />
+      <DolphinRig rootRef={dol1Root} flukeRef={dol1Fluke} geoms={dolphinGeoms} scale={1.0} />
+      <DolphinRig rootRef={dol2Root} flukeRef={dol2Fluke} geoms={dolphinGeoms} scale={0.96} />
 
-      {/* Curious Spy-Hopping Sea Lions */}
+      {/* Curious Spy-Hopping & Wave-Blocking Sea Lions */}
       <SeaLionRig rootRef={slWipeRoot} headRef={slWipeHead} scale={1.08} />
       <SeaLionRig rootRef={slAmbRoot} headRef={slAmbHead} scale={0.95} />
+      <SeaLionRig rootRef={slWaveRoot} headRef={slWaveHead} scale={1.16} />
 
       {/* Santa Cruz Sea Otter 841 (Board-Stealer) + Distant Ambient Otter */}
       <SeaOtterRig

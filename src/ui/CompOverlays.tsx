@@ -141,6 +141,7 @@ export function CompOverlays({
               <span><kbd>S</kbd> Barrel Stall</span>
               <span><kbd>A</kbd> Lip Air (after bottom turn)</span>
               <span><kbd>D</kbd> Duck Dive</span>
+              <span><kbd>P</kbd> Dolphins (every 10k pts)</span>
             </div>
           </div>
 

@@ -626,6 +626,94 @@ body,
   background: linear-gradient(90deg, #0284c7, #22d3ee);
 }
 
+/* ── Earnable Dolphin Pod Bar ────────────────────────────────────────── */
+.dolphin-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.dolphin-strip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+}
+
+.dolphin-strip-ready .dolphin-strip-label {
+  color: #67e8f9;
+}
+
+.dolphin-strip-active .dolphin-strip-label {
+  color: #5eead4;
+}
+
+.dolphin-strip-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #5eead4;
+  font-variant-numeric: tabular-nums;
+}
+
+.dolphin-pts-text {
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.dolphin-release-btn {
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.42), rgba(20, 184, 166, 0.42));
+  color: #f0fdfa;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.35);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.dolphin-release-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.15);
+}
+
+.dolphin-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+
+.dolphin-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.12s linear;
+}
+
+.dolphin-fill-charge {
+  background: linear-gradient(90deg, #0284c7, #38bdf8);
+}
+
+.dolphin-fill-ready {
+  background: linear-gradient(90deg, #06b6d4, #67e8f9);
+  box-shadow: 0 0 10px rgba(103, 232, 249, 0.7);
+}
+
+.dolphin-fill-shield {
+  background: linear-gradient(90deg, #14b8a6, #5eead4, #38bdf8);
+  box-shadow: 0 0 12px rgba(94, 234, 212, 0.8);
+}
+
 .telemetry-strip {
   display: grid;
   grid-template-columns: repeat(6, 1fr);

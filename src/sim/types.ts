@@ -266,6 +266,7 @@ export interface ControlInput {
   popupTriggerCount: number;
   duckDiveTriggerCount: number;
   airTriggerCount: number;
+  dolphinTriggerCount: number;
 }
 
 export interface SurferSimState {
@@ -416,6 +417,21 @@ export interface SurferSimState {
   /** World position where Otter 841 stole the board */
   otterStealX: number;
   otterStealZ: number;
+  /** Set by OceanWildlife when the surfer collides with an active sea lion on the wave */
+  pendingSeaLionCrash: boolean;
+  /** Cumulative points scored across rides used to earn Dolphin Pod releases every 10,000 pts */
+  totalPointsEarned: number;
+  /** Internal tracker of points already credited from the active wave ride */
+  lastCreditedRideScore: number;
+  /** Number of 10,000-point milestones reached so far */
+  dolphinMilestonesEarned: number;
+  /** Available Dolphin Pod releases (press P to unleash) */
+  dolphinCharges: number;
+  /** Remaining seconds of active Dolphin Pod escort & wildlife invincibility */
+  dolphinShieldTimer: number;
+  /** Total duration (s) of the current Dolphin Pod escort */
+  dolphinShieldDuration: number;
+  lastDolphinTriggerCount: number;
   /** Incremented whenever a wave ride ends or wipes out so Comp Mode captures the exact breakdown */
   lastCompletedWaveId: number;
   lastCompletedWave: WaveScoreBreakdown | null;

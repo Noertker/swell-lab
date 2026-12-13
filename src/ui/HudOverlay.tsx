@@ -48,6 +48,7 @@ interface HudOverlayProps {
   simTimeRef: React.MutableRefObject<number>;
   simStateRef: React.MutableRefObject<SurferSimState>;
   onResetLineup: () => void;
+  onReleaseDolphins: () => void;
   onSelectSpotPreset: (presetId: string) => void;
   activeSpotId: string;
   onOpenMenu: () => void;
@@ -107,6 +108,7 @@ export function HudOverlay({
   simTimeRef,
   simStateRef,
   onResetLineup,
+  onReleaseDolphins,
   onSelectSpotPreset,
   activeSpotId,
   onOpenMenu,
@@ -167,6 +169,14 @@ export function HudOverlay({
       : hudState.phase === "popup_ready" || hudState.inBarrel
         ? "gauge-msg-hot"
         : "";
+
+  const dolphinProgressPts = Math.floor(hudState.totalPointsEarned % 10000);
+  const dolphinProgressPct = Math.min(100, (dolphinProgressPts / 10000) * 100);
+  const dolphinActive = hudState.dolphinShieldTimer > 0;
+  const dolphinShieldPct = dolphinActive
+    ? Math.min(100, (hudState.dolphinShieldTimer / Math.max(1, hudState.dolphinShieldDuration || 22)) * 100)
+    : 0;
+  const dolphinReady = hudState.dolphinCharges > 0;
 
   return (
     <div className="hud-root">
@@ -583,7 +593,15 @@ export function HudOverlay({
               <div className="board-list">
                 {BOARD_LIST.map((id) => {
                   const spec = BOARD_PRESETS[id];
-                  return (
+                  const dolphinProgressPts = Math.floor(hudState.totalPointsEarned % 10000);
+  const dolphinProgressPct = Math.min(100, (dolphinProgressPts / 10000) * 100);
+  const dolphinActive = hudState.dolphinShieldTimer > 0;
+  const dolphinShieldPct = dolphinActive
+    ? Math.min(100, (hudState.dolphinShieldTimer / Math.max(1, hudState.dolphinShieldDuration || 22)) * 100)
+    : 0;
+  const dolphinReady = hudState.dolphinCharges > 0;
+
+  return (
                     <button
                       key={id}
                       type="button"
@@ -957,6 +975,70 @@ export function HudOverlay({
             </div>
           </div>
 
+          <div
+            className={`dolphin-strip ${
+              dolphinActive ? "dolphin-strip-active" : dolphinReady ? "dolphin-strip-ready" : ""
+            }`}
+          >
+            <div className="dolphin-strip-top">
+              <span className="dolphin-strip-label">
+                {dolphinActive
+                  ? "🐬 DOLPHIN ESCORT · INVINCIBLE TO SHARKS & WILDLIFE"
+                  : dolphinReady
+                    ? `🐬 DOLPHIN POD READY ×${hudState.dolphinCharges}`
+                    : "🐬 DOLPHIN POD"}
+              </span>
+              {dolphinActive ? (
+                <span className="dolphin-strip-right">
+                  <strong>{hudState.dolphinShieldTimer.toFixed(1)}s</strong>
+                  {dolphinReady && (
+                    <button
+                      type="button"
+                      className="dolphin-release-btn"
+                      onClick={onReleaseDolphins}
+                      title="Extend Dolphin Escort (P)"
+                    >
+                      ×{hudState.dolphinCharges} [P]
+                    </button>
+                  )}
+                </span>
+              ) : dolphinReady ? (
+                <button
+                  type="button"
+                  className="dolphin-release-btn"
+                  onClick={onReleaseDolphins}
+                  title="Release Dolphins — Invincible to Sharks & Wildlife (P)"
+                >
+                  Release [P]
+                </button>
+              ) : (
+                <strong className="dolphin-pts-text">
+                  {dolphinProgressPts.toLocaleString()} / 10,000 pts
+                </strong>
+              )}
+            </div>
+            <div className="dolphin-track">
+              <div
+                className={`dolphin-fill ${
+                  dolphinActive
+                    ? "dolphin-fill-shield"
+                    : dolphinReady
+                      ? "dolphin-fill-ready"
+                      : "dolphin-fill-charge"
+                }`}
+                style={{
+                  width: `${
+                    dolphinActive
+                      ? dolphinShieldPct
+                      : dolphinReady
+                        ? 100
+                        : Math.max(2, dolphinProgressPct)
+                  }%`,
+                }}
+              />
+            </div>
+          </div>
+
           {panelsOpen && hudState.feedbackNote && (
             <div className="cockpit-feedback-line">{hudState.feedbackNote}</div>
           )}
@@ -1028,6 +1110,9 @@ export function HudOverlay({
                 </span>
                 <span>
                   <kbd>D</kbd> Duck Dive
+                </span>
+                <span>
+                  <kbd>P</kbd> Dolphins (10k pts)
                 </span>
                 <span>
                   <kbd>R</kbd> Reset to Peak
