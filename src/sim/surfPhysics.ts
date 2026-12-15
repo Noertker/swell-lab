@@ -31,6 +31,13 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+function wrapAngle(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a <= -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
@@ -1328,11 +1335,12 @@ function stepSurferPhysicsSubstep(
     // Turning requires moving water across the fins & rail (while mid-air, arrow keys drive `airSpinRad` directly
     // at the same natural rate so we never double-spin `headingRad` + `airSpinRad`!)
     const inMidAirNow = state.airHeightM > 0.01 || state.airVy > 0;
-    const speedAuthority = clamp((state.speedMs - 0.45) / 3.8, 0.16, 1.24);
-    // Deep bottom turns hold a committed, powerful, slightly broader arc; top turns stay razor-snappy!
-    const bottomArcMod = 1.0 - state.bottomTurnDepth * 0.2;
+    // Crisp turning authority right out of the drop (no sluggish initial bottom turn!)
+    const speedAuthority = clamp((state.speedMs + 0.65) / 4.2, 0.36, 1.22);
+    // Keep bottom turns powerful & responsive (only a subtle 6% arc widening at max compression)
+    const bottomArcMod = 1.0 - state.bottomTurnDepth * 0.06;
     const maxCarveRate =
-      (1.32 + spec.turnAgility * 0.88) *
+      (1.36 + spec.turnAgility * 0.88) *
       (0.84 + 0.16 * perf.rockerTurnBoost) *
       finYawDamp *
       speedAuthority *
@@ -1350,10 +1358,8 @@ function stepSurferPhysicsSubstep(
         ? Math.pow(state.snapPulse, 0.7) * snapWhipScale * state.snapDir
         : 0;
     if (!inMidAirNow) {
-      state.headingRad = clamp(
+      state.headingRad = wrapAngle(
         state.headingRad + (state.railLean * maxCarveRate + snapWhipRate) * clampedDt,
-        -2.48,
-        2.48,
       );
     }
 
@@ -1378,41 +1384,70 @@ function stepSurferPhysicsSubstep(
     );
 
     // ── True Wave Energy Under the Board (Strictly Pocket-Driven — Scales Cleanly to 30ft Bombs!) ──
+    // Wave face horizontal width scales naturally with BOTH wave height AND swell period so the
+    // real 10°–22° lower face where you pop up and carve your initial bottom turn is NEVER falsely
+    // flagged as flat water!
     const bigFaceScale = 1.0 + Math.max(0, swell.height - 3.5) * 0.145;
+    const faceWidthScale = clamp(
+      (0.8 + swell.height * 0.16) * (0.72 + swell.period * 0.022),
+      0.92,
+      2.85,
+    );
+    const flatsDistLimit = 7.5 * faceWidthScale;
     const sDist = wave.signedDistFromCrest;
     const snappingDown = state.snapPulse > 0.15;
     const inFlats =
       !snappingDown &&
-      (sDist > 6.5 * bigFaceScale || wave.faceSlopeDeg < 5.2 || wave.crestFactor < 0.06);
+      ((sDist > flatsDistLimit && wave.faceSlopeDeg < 8.5) ||
+        wave.faceSlopeDeg < 5.0 ||
+        wave.frontFaceFactor <= 0.02 ||
+        wave.crestFactor < 0.055);
     const onFrontWall =
       snappingDown || (!inFlats && sDist > -0.45 && wave.frontFaceFactor > 0.02);
     const crestPushDropoff = snappingDown ? 1.0 : clamp((sDist + 0.15) / 1.9, 0, 1);
-    // Smooth trough falloff: scales proportionally with wave size so 30ft walls stay powered all the way to the base!
-    const troughFalloff = snappingDown
-      ? 1.0
-      : smoothstep(7.2 * bigFaceScale, 3.6 * bigFaceScale, sDist);
+    // Smooth trough falloff: stays powered across the real sloped lower face & fades cleanly to 0 in true flats!
+    const distTroughFalloff = smoothstep(flatsDistLimit + 1.0, 3.8 * faceWidthScale, sDist);
+    const slopeTroughHold = smoothstep(5.5, 16.5, wave.faceSlopeDeg) * 0.68;
+    const troughFalloff = snappingDown ? 1.0 : Math.max(distTroughFalloff, slopeTroughHold);
     const shoulderDivisor = clamp(18.5 - boardGlideFactor * 2.5, 15.5, 18.5);
     const shoulderRatio = onFrontWall
-      ? clamp((wave.faceSlopeDeg - (minShoulderSlopeDeg - 1.5)) / shoulderDivisor, 0, 1.15)
+      ? clamp((wave.faceSlopeDeg - (minShoulderSlopeDeg - 1.5)) / shoulderDivisor, 0, 1.12)
       : 0;
     const wallHeightFactor = onFrontWall
-      ? clamp((wave.crestFactor + 0.45) / 1.1, 0.1, 1.25)
+      ? clamp((wave.crestFactor + 0.45) / 1.1, 0.12, 1.18)
       : 0;
 
-    const pocketEnergy =
+    // Physically bounded pocket energy (prevents steep upper-wall cutbacks from exploding to 200%+ lift!)
+    const pocketEnergy = clamp(
       shoulderRatio *
-      crestPushDropoff *
-      troughFalloff *
-      (0.55 + 0.45 * wallHeightFactor) *
-      (1.0 + wave.breaking * 0.34 + wave.curl * 0.28);
+        crestPushDropoff *
+        troughFalloff *
+        (0.58 + 0.42 * wallHeightFactor) *
+        (1.0 + wave.breaking * 0.24 + wave.curl * 0.2),
+      0,
+      1.32,
+    );
 
-    state.wavePowerPct = Math.round(clamp(pocketEnergy * 88, 0, 100));
+    state.wavePowerPct = Math.round(clamp(pocketEnergy * 82, 0, 100));
 
     // ── Deep Bottom Turn Detection & Combo Timing Meter ───────────────────
+    // Distinguish a true Bottom Turn (lower face / trough carving UP & across the wall)
+    // from a Cutback (reversing back INWARD/DOWN toward the pocket)!
+    const turningUpWall =
+      Math.abs(state.headingRad) < 0.46 ||
+      Math.sign(state.railLean) === Math.sign(state.headingRad);
+    const turningBackInCutback =
+      !turningUpWall &&
+      Math.abs(state.railLean) > 0.35 &&
+      Math.abs(state.headingRad) > 0.48;
     const inBottomZone =
-      sDist >= 1.8 * bigFaceScale && sDist <= 6.8 * bigFaceScale && wave.frontFaceFactor > -0.02;
-    const committedCarve = Math.abs(state.railLean) > 0.42 && state.speedMs > 3.2;
-    const doingBottomTurn = inBottomZone && committedCarve && !snappingDown;
+      sDist >= 2.6 * faceWidthScale &&
+      sDist <= flatsDistLimit + 0.8 &&
+      wave.faceSlopeDeg >= 4.2 &&
+      wave.crestFactor < 0.62 &&
+      wave.frontFaceFactor > -0.02;
+    const committedCarve = Math.abs(state.railLean) > 0.4 && state.speedMs > 2.9;
+    const doingBottomTurn = inBottomZone && committedCarve && turningUpWall && !snappingDown;
 
     if (doingBottomTurn) {
       // Smoothly deepen squat & rail engagement into the wave trough
@@ -1464,19 +1499,29 @@ function stepSurferPhysicsSubstep(
       state.cutbackPeakHeadingRad *= 0.9;
     }
 
-    // Energy-conserving bottom turn: preserves speed cleanly during the deep carve (mild rail-drive
-    // projection scaled by concave/fin hold) and releases a crisp uncompression surge climbing back up!
-    // Real bottom turn redirects existing drop speed — ZERO free jet thrust during the turn or in the flats!
-    // Only a tiny elastic uncompression push when strictly climbing a steep powered wall (`sDist < 4.8`).
-    const finDriveFactor = perf.fins === "quad" ? 1.1 : perf.fins === "thruster" ? 1.05 : perf.fins === "twin" ? 1.0 : 0.92;
+    // Real bottom turn redirects drop momentum cleanly around the trough without bogging down;
+    // gives crisp projection out of the initial drop while STILL staying 0 in true flat water!
+    const finDriveFactor = perf.fins === "quad" ? 1.12 : perf.fins === "thruster" ? 1.05 : perf.fins === "twin" ? 1.08 : 0.94;
+    const dropMomentumFactor = clamp(state.speedMs / 6.0, 0.55, 1.3);
+    const troughSlopePresence = smoothstep(4.0, 11.5, wave.faceSlopeDeg);
+    const inWaveTroughBase =
+      sDist <= flatsDistLimit + 0.8 && wave.faceSlopeDeg >= 4.2 && wave.frontFaceFactor > -0.02;
+    const initialDropBoost = state.rideTimeSec < 2.6 ? 1.32 : 1.0;
     const bottomTurnDrive =
-      !doingBottomTurn &&
-      state.bottomTurnPower > 0.15 &&
-      onFrontWall &&
-      sDist < 4.8 &&
-      pocketEnergy > 0.25
-        ? state.bottomTurnPower * 0.38 * clamp(pocketEnergy, 0, 1.0) * finDriveFactor
-        : 0;
+      doingBottomTurn && inWaveTroughBase
+        ? (0.58 + 0.72 * state.bottomTurnDepth) *
+          troughSlopePresence *
+          dropMomentumFactor *
+          finDriveFactor *
+          initialDropBoost
+        : !doingBottomTurn &&
+            !turningBackInCutback &&
+            state.bottomTurnPower > 0.15 &&
+            onFrontWall &&
+            sDist < flatsDistLimit &&
+            pocketEnergy > 0.18
+          ? state.bottomTurnPower * 0.95 * clamp(pocketEnergy, 0, 1.1) * finDriveFactor
+          : 0;
 
     // ── Top-of-Wave Lip Timing Window: Off-the-Lip SNAP, FLOATER, or Peel Over Top! ──
     const inLipZone = sDist >= -1.1 && sDist <= 2.4 && wave.height > 0.45;
@@ -1565,9 +1610,20 @@ function stepSurferPhysicsSubstep(
     const forwardSpeed = Math.max(0, state.vx * fFwdX + state.vz * fFwdZ);
     const lateralSpeedPrev = state.vx * fSideX + state.vz * fSideZ;
     const railEfficiency = clamp(1.12 - perf.railBiteEase * 0.22, 0.78, 1.08);
-    const carveScrubCoeff = snappingDown ? 0.42 : doingBottomTurn ? 0.18 : 0.26;
+    // Bottom turns carry drop speed cleanly around the trough; sweeping cutbacks scrub realistic speed!
+    const isCutbackCarve =
+      !doingBottomTurn &&
+      !snappingDown &&
+      (turningBackInCutback || (Math.abs(state.headingRad) > 0.95 && Math.abs(state.railLean) > 0.35));
+    const carveScrubCoeff = snappingDown
+      ? 0.42
+      : doingBottomTurn
+        ? 0.06
+        : isCutbackCarve
+          ? 0.52
+          : 0.22;
     const turnScrub = Math.exp(
-      -(0.12 + Math.abs(state.railLean) * carveScrubCoeff * railEfficiency) * clampedDt,
+      -(0.08 + Math.abs(state.railLean) * carveScrubCoeff * railEfficiency) * clampedDt,
     );
     const railSpeed = Math.max(forwardSpeed, currentSpeed * turnScrub);
 
@@ -1581,9 +1637,8 @@ function stepSurferPhysicsSubstep(
     const planeBlend = smoothstep(perf.vPlaneMs * 0.62, perf.vPlaneMs * 1.24, railSpeed);
     const flowFactor = clamp(railSpeed / 3.8, 0.22, 1.38);
     const trimFactor = input.up ? 1.16 : isStalling ? 0.34 : 1.0;
-    // Heading-aware wave lift: strongest driving across/down the steep face; diminishes when climbing
-    // straight vertical toward the lip so gravity slows vertical climbs naturally!
-    const faceAlign = clamp(0.28 + 0.72 * Math.cos(state.headingRad * 0.65), 0.22, 1.0);
+    // Heading-aware wave lift: strongest dropping down/across the pocket; diminishes cleanly on high-angle cutbacks & vertical climbs!
+    const faceAlign = clamp(0.18 + 0.82 * Math.cos(state.headingRad * 0.78), 0.15, 1.0);
     // Single/double concaves channel water cleanly on plane for extra down-the-line drive
     const contourDrive =
       perf.bottomContour === "single"
@@ -1604,20 +1659,23 @@ function stepSurferPhysicsSubstep(
     // High-volume planing lift boosts low/mid-speed glide while narrow shortboards/guns stay fast on steep walls!
     const highSpeedTaper = smoothstep(5.4, 9.2, railSpeed);
     const ridingLiftEff = clamp(
-      0.95 + (metrics.liftThrustRating - 0.9) * (1.0 - highSpeedTaper * 0.65),
+      0.94 + (metrics.liftThrustRating - 0.9) * (0.72 - highSpeedTaper * 0.45),
       0.88,
-      1.42,
+      1.24,
     );
+    // Digging a heavy rail through a cutback trades forward wave lift for carving turn force!
+    const cutbackLiftDamp = isCutbackCarve ? 1.0 - Math.abs(state.railLean) * 0.46 : 1.0;
 
     const liftDrive =
       onFrontWall && pocketEnergy > 0.04
         ? ridingLiftEff *
           pocketEnergy *
           slopePower *
-          (2.35 + 2.05 * flowFactor) *
+          (2.05 + 1.55 * flowFactor) *
           trimFactor *
           faceAlign *
           contourDrive *
+          cutbackLiftDamp *
           (0.9 + 0.2 * planeBlend)
         : 0;
 
@@ -1726,15 +1784,19 @@ function stepSurferPhysicsSubstep(
     // Single unified Speed Boost slider (0 = Pure Pocket -> 0.40 = Fast Crisp Default -> 1.0 = Propelled Jet Surf!)
     const boost = clamp(surfer.speedBoost ?? 0.4, 0, 1);
 
-    const flatWaterPenalty = onFrontWall && !inFlats ? 1.0 : 2.6 - boost * 1.3;
+    // Don't slap flat-water braking onto a real base-of-wave bottom turn right out of the drop!
+    const inTrueFlats = inFlats && !(doingBottomTurn && inWaveTroughBase);
+    const flatWaterPenalty = onFrontWall || !inTrueFlats ? 1.0 : 2.6 - boost * 1.3;
     const stallDrag = state.stallBlend * 1.25;
-    const flatsCarveExtra = inFlats ? 0.14 * (1 - boost * 0.7) : 0;
+    const flatsCarveExtra = inTrueFlats ? 0.14 * (1 - boost * 0.7) : 0;
+    // Bottom turns slice cleanly preserving drop speed; sweeping cutbacks dig rail and scrub speed naturally!
+    const baseCarveDrag = doingBottomTurn ? 0.025 : isCutbackCarve ? 0.34 : 0.09;
     const carveEdgeDrag =
-      (Math.abs(state.railLean) * ((doingBottomTurn ? 0.04 : 0.08) + flatsCarveExtra) * (1 - boost * 0.45)) /
+      (Math.abs(state.railLean) * (baseCarveDrag + flatsCarveExtra) * (1 - boost * 0.42)) /
       Math.max(0.8, perf.railBiteEase);
     const dragRelief = 1 - boost * 0.35;
     const quadDrag =
-      (0.029 * activeRidingDrag * dragRelief * (inFlats ? 1.85 - boost * 0.6 : 1.0) + stallDrag * 0.11) *
+      (0.029 * activeRidingDrag * dragRelief * (inTrueFlats ? 1.85 - boost * 0.6 : 1.0) + stallDrag * 0.11) *
         railSpeed *
         railSpeed +
       highSpeedAreaDrag * dragRelief;
@@ -1786,13 +1848,21 @@ function stepSurferPhysicsSubstep(
     const finLateralDamp = Math.exp(
       -perf.finHoldCoeff * edgeSlipFactor * (0.45 + 0.55 * clamp(newRailSpeed / 4.5, 0.3, 1.4)) * clampedDt,
     );
+    const finDriftMult =
+      perf.fins === "twin"
+        ? doingBottomTurn
+          ? 0.55 // Twin keels bite & drive cleanly out of bottom turns without sliding into the flats!
+          : 1.25 // Still playfully skatey & drifty on top turns and cutbacks!
+        : perf.fins === "single"
+          ? 0.35
+          : 0.68;
     const driftTargetRad =
       (snappingDown
         ? 0.22
         : Math.max(0, Math.abs(state.railLean) - 0.52) * Math.max(0.05, 1.1 - edgeSlipFactor * 0.62) * 0.28) *
       Math.sign(state.railLean || state.snapDir) *
       clamp(newRailSpeed / 6.0, 0, 1.0) *
-      (perf.fins === "twin" ? 1.45 : perf.fins === "single" ? 0.35 : 0.68);
+      finDriftMult;
     const prevSlipRad =
       currentSpeed > 0.5 ? Math.atan2(lateralSpeedPrev, Math.max(0.2, forwardSpeed)) : 0;
     const slipRad = clamp(
@@ -2675,7 +2745,7 @@ function stepSurferPhysicsSubstep(
 
     // Successful Pop-Up!!
     state.phase = "riding";
-    state.headingRad = clamp(state.headingRad, -2.2, 2.2);
+    state.headingRad = wrapAngle(state.headingRad);
     state.wavesCaught += 1;
     state.takeoffAngleDeg = (state.headingRad * 180) / Math.PI;
     state.rideTimeSec = 0;
@@ -2724,8 +2794,11 @@ function stepSurferPhysicsSubstep(
 
     const rPopFwdX = Math.sin(state.headingRad);
     const rPopFwdZ = -Math.cos(state.headingRad);
-    const slopeDropSpeed = clamp(wave.faceSlopeDeg * 0.16, 0.8, 3.6);
-    const dropBoost = Math.max(state.speedMs + 0.55, wave.phaseSpeed * 0.68 + slopeDropSpeed * 0.65);
+    const boostPop = clamp(surfer.speedBoost ?? 0.4, 0, 1);
+    const slopeDropSpeed = clamp(wave.faceSlopeDeg * 0.19, 1.1, 4.2);
+    const dropBoost =
+      Math.max(state.speedMs + 0.95, wave.phaseSpeed * 0.88 + slopeDropSpeed * 0.9) *
+      (1 + boostPop * 0.14);
     state.vx = rPopFwdX * dropBoost;
     state.vz = rPopFwdZ * dropBoost;
     if (poppedInBarrel) {
